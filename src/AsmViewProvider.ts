@@ -1,0 +1,211 @@
+import * as vscode from 'vscode';
+import IMachineState from './IMachineState';
+import { dsect_parser } from './DsectParser';
+import Memory from './Memory';
+import { csectParser } from './CsectParser';
+import { execute } from './execute';
+
+export default class AsmViewProvider implements vscode.WebviewViewProvider {
+
+    public static readonly viewType = 'hlasmview';
+
+    private _view?: vscode.WebviewView;
+    machineState: IMachineState;
+    private running: boolean;
+
+    constructor(private readonly _extensionUri: vscode.Uri) { 
+        this.running = false;
+        this.machineState = {
+            registers: {
+                R0: 0,
+                R1: 0,
+                R2: 0,
+                R3: 0,
+                R4: 0,
+                R5: 0,
+                R6: 0,
+                R7: 0,
+                R8: 0,
+                R9: 0,
+                R10: 0,
+                R11: 0,
+                R12: 0,
+                R13: 0,
+                R14: 0,
+                R15: 0,
+            },
+            psw: 0,
+            pswStored: 0,
+            wto: '',
+            rawCode: '',
+            statusBits: 0,
+            memory: new Memory(),
+            parsedCode: [],
+            dsectParsed: []
+        };
+    }
+
+    public resolveWebviewView(
+        webviewView: vscode.WebviewView,
+        _context: vscode.WebviewViewResolveContext,
+        _token: vscode.CancellationToken,
+    ) {
+        this._view = webviewView;
+
+        webviewView.webview.options = {
+            // Allow scripts in the webview
+            enableScripts: true,
+
+            localResourceRoots: [
+                this._extensionUri,
+                vscode.Uri.joinPath(this._extensionUri, 'out'),
+                vscode.Uri.joinPath(this._extensionUri, 'ui'),
+                vscode.Uri.joinPath(this._extensionUri, 'ui', 'dist')
+            ]
+        };
+
+        this._getHtmlForWebview(webviewView.webview);
+        webviewView.webview.onDidReceiveMessage(data => {
+			switch (data.type) {
+				case 'run-interpreter':
+					{
+                        this.machineState = data.machineState;
+                        let newMem = new Memory();
+                        let ref = data.machineState.memory;
+                        newMem.memory = ref.memory;
+                        newMem.nextAddress = ref.nextAddress;
+                        this.machineState.memory = newMem;
+                        this.runInterpreter();
+						break;
+					}
+                case 'run-interpreter-sbs':
+                    {
+                        this.machineState = data.machineState;
+                        let newMem = new Memory();
+                        let ref = data.machineState.memory;
+                        newMem.memory = ref.memory;
+                        newMem.nextAddress = ref.nextAddress;
+                        this.machineState.memory = newMem;
+                        this.runInterpreterSBS();
+                        break;
+                    }
+                case 'stop-interpreter':
+                    {
+                        this.running = false;
+                        break;
+                    }
+			}
+		});
+    }
+    
+    //interpret function that pulls highlighted code and moves it to view/processing
+    public interpret_code() {
+        let codePlaintext = highlighted_section();
+        this.machineState.rawCode = codePlaintext;
+        csectParser(codePlaintext.split("\n"), this.machineState);
+        console.log(this.machineState);
+        this._view?.webview.postMessage({ type: 'vm-run-update', machineState: this.machineState});
+        console.log(codePlaintext);
+
+        if (this._view) {
+            this._view.show?.(true); // `show` is not implemented in 1.49 but is for 1.50 insiders
+            this._view.webview.postMessage({ type: 'vm-run-update', machineState: this.machineState});
+        }
+    }
+    
+    //runner for when run button pressed
+    public runInterpreter() {
+        let ranInstruction = true;
+        this.running = true;
+
+        while (this.running && ranInstruction) {
+            let wtoLen = this.machineState.wto.length;
+            ranInstruction = execute(this.machineState);
+            if (this.machineState.wto.length !== wtoLen) {
+                this._view?.webview.postMessage({type: 'vm-new-wto', wto: this.machineState.wto});
+            }
+        }
+        this.running = false;
+        this.machineState.psw = 0;
+        // Once done, this updates the UI
+        this._view?.show?.(true);
+        this._view?.webview.postMessage({ type: 'vm-run-update', machineState: this.machineState});
+    }
+
+
+    //runner for when step button pressed
+    public runInterpreterSBS() {
+
+        let ranInstruction = execute(this.machineState);
+        if(!ranInstruction) this.machineState.psw = 0;
+        
+
+        // Once done, this updates the UI
+        this._view?.show?.(true);
+        this._view?.webview.postMessage({ type: 'vm-run-update', machineState: this.machineState});
+    }
+
+    public interpret_dsect() {
+
+        // Splits lines from highlighted input
+        let dsectPlaintext = highlighted_section();
+        let dsectLines = dsectPlaintext.split("\n");
+        let offsetCounter = 0;
+        
+        // Loops through line by line
+        for (let i = 0; i < dsectLines.length; i++) {
+
+            //tests for comments at beginning of line
+            let regex = /^[*]/;
+            let result = regex.test(dsectLines[i]);
+            if (result === true){
+                //do nothing here, just ignoring comments   
+            }else{
+                //handler for the offset counter for each DS/DC type
+                this.machineState.dsectParsed.push(dsect_parser(dsectLines[i], offsetCounter));
+                
+                //add offset to counter after calculating in parser
+                offsetCounter += this.machineState.dsectParsed[this.machineState.dsectParsed.length - 1].bytelength;
+            }
+            
+        }
+
+        console.log('Creating memory from DSECT...');
+
+        //create memory and place into title offset
+        this.machineState.dsectParsed[0].offset = this.machineState.memory.allocateMemory(offsetCounter);
+
+        if (this._view) {
+            this._view.show?.(true); // `show` is not implemented in 1.49 but is for 1.50 insiders
+            this._view.webview.postMessage({ type: 'vm-run-update', machineState: this.machineState});
+        }
+    }
+
+    private async _getHtmlForWebview(webview: vscode.Webview) {
+        // Get the local path to main script run in the webview, then convert it to a uri we can use in the webview.
+        const baseUri = vscode.Uri.joinPath(this._extensionUri, 'ui', 'dist');
+        const indexUri = vscode.Uri.joinPath(baseUri, 'index.html');
+        const baseWebviewUri = webview.asWebviewUri(baseUri);
+        
+        vscode.workspace.openTextDocument(indexUri).then(doc => {
+            let content = doc.getText();
+            content = content.replaceAll('/ui/dist', baseWebviewUri.toString());
+            webview.html = content;
+        });
+    }
+}
+
+
+//gets section of code that user highlights and returns it as string
+function highlighted_section() {
+    const editor = vscode.window.activeTextEditor;
+    if (!editor) return '';
+    
+    const selection = editor.selection;
+    if (selection && !selection.isEmpty) {
+        const selectionRange = new vscode.Range(selection.start.line, selection.start.character, selection.end.line, selection.end.character);
+        const highlighted = editor.document.getText(selectionRange);
+        return highlighted;
+    }
+    return '';
+}

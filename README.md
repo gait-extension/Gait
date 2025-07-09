@@ -1,29 +1,82 @@
-# README #
+# hlasmtest README
 
-This README would normally document whatever steps are necessary to get your application up and running.
+This is the README for your extension "hlasmtest". After writing up a brief description, we recommend including the following sections.
 
-### What is this repository for? ###
+## Features
 
-* Quick summary
-* Version
-* [Learn Markdown](https://bitbucket.org/tutorials/markdowndemo)
+Describe specific features of your extension including screenshots of your extension in action. Image paths are relative to this README file.
 
-### How do I get set up? ###
+For example if there is an image subfolder under your extension project workspace:
 
-* Summary of set up
-* Configuration
-* Dependencies
-* Database configuration
-* How to run tests
-* Deployment instructions
+\!\[feature X\]\(images/feature-x.png\)
 
-### Contribution guidelines ###
+> Tip: Many popular extensions utilize animations. This is an excellent way to show off your extension! We recommend short, focused animations that are easy to follow.
 
-* Writing tests
-* Code review
-* Other guidelines
+## Requirements
 
-### Who do I talk to? ###
+If you have any requirements or dependencies, add a section describing those and how to install and configure them.
 
-* Repo owner or admin
-* Other community or team contact
+## Extension Settings
+
+Include if your extension adds any VS Code settings through the `contributes.configuration` extension point.
+
+For example:
+
+This extension contributes the following settings:
+
+* `myExtension.enable`: Enable/disable this extension.
+* `myExtension.thing`: Set to `blah` to do something.
+
+## Running in dev environment
+
+Run:
+    npm install
+
+This will install dependencies for the extension and the ui/ sub-project. You can run ```npm run build``` to build both the UI and extension. In order to run the extension, press F5 to 
+open up the VS Code development host. 
+
+In order to automatically update UI changes, run ```npm run watch-ui``` in a command line from the root project directory. Then press F5 to run the extension. UI changes will 
+automatically recompile, and should update in the development host automatically. 
+
+## Known Issues
+
+Calling out known issues can help limit users opening duplicate issues against your extension.
+
+## Release Notes
+
+Users appreciate release notes as you update your extension.
+
+### 1.0.0
+
+Initial release of ...
+
+### 1.0.1
+
+Fixed issue #.
+
+### 1.1.0
+
+Added features X, Y, and Z.
+
+---
+
+## Following extension guidelines
+
+Ensure that you've read through the extensions guidelines and follow the best practices for creating your extension.
+
+* [Extension Guidelines](https://code.visualstudio.com/api/references/extension-guidelines)
+
+## Working with Markdown
+
+You can author your README using Visual Studio Code. Here are some useful editor keyboard shortcuts:
+
+* Split the editor (`Cmd+\` on macOS or `Ctrl+\` on Windows and Linux).
+* Toggle preview (`Shift+Cmd+V` on macOS or `Shift+Ctrl+V` on Windows and Linux).
+* Press `Ctrl+Space` (Windows, Linux, macOS) to see a list of Markdown snippets.
+
+## For more information
+
+* [Visual Studio Code's Markdown Support](http://code.visualstudio.com/docs/languages/markdown)
+* [Markdown Syntax Reference](https://help.github.com/articles/markdown-basics/)
+
+**Enjoy!**

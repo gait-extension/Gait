@@ -1,0 +1,147 @@
+import IMachineState, { RegisterName } from "./IMachineState";
+
+/**
+ * CodeLine is output by the very first parsing step -- Just split by label / operation / operands
+ * 
+ * Including lineNum might be nice as well
+ */
+export interface CodeLine {
+    lineNum?: number;
+    label: string;
+    operation: string;
+    operands: string;
+    rawCode: string;
+}
+
+/**
+ * Instruction represents an actual executable machine code instruction -- final output of parsing should be an array of instructions
+ */
+export interface Instruction {
+    codeLine: CodeLine;
+    spec: InstructionSpec;
+    operands: Operand[];
+    offset: number;
+    bytelength: number; // necessary? Can be found in instruction.spec.format.length
+}
+
+/**
+ * OperandType for any machine instruction operand - this is determined by the instruction format (usually)
+ */
+export type OperandType = "register" | "base-displacement" | "base-displacement-length" | "immediate" | "special";  //Operand type
+
+/**
+ * Real instruction operand -- All operands ultimately resolve to:
+ *      - base register
+ *      - index register
+ *      - displacement 
+ *      - immediate value
+ *      - mask (conditional branches, ICM, etc)
+ * 
+ * I figure we always fill out all fields and initialize them to zero. This way the execution side doesn't have to do stupid
+ * TS type checking. The execution will only be using fields that the parser has already validated are present.
+ */
+export interface Operand {
+    operandStr: string;                             //Operand text
+    operandType: OperandType;
+    baseReg: RegisterName;
+    indexReg: RegisterName;
+    displacement: number;
+    length: number;
+    immediate: number;
+    mask: number;
+    specialStr?: string;       //Field used for =C'' and Jumps, will remove later
+}
+
+/**
+ * Info on defining an instruction.
+ * 
+ * Thoughts on putting the code to execute directly in the function definition?
+ * 
+ * See the 'execution' definition below. Take machine and operands as parameter, don't return anything, just modify machine state. 
+ * 
+ * Could also return a number: 0 for success, xxx for ABEND like 0x0C1, 0x0C4, etc.
+ */
+export interface InstructionSpec {
+    mnemonic: string;
+    name?: string;               // not necessary
+    format: InstructionFormat;
+    opCode?: string;            //Put in for future use
+    execution?: (machine: IMachineState, operands: Operand[]) => void;
+}
+
+/**
+ * Details on an instruction format. Basically what operands to expect for parsing, and instruction length for execution. 
+ */
+export interface InstructionFormat {
+    formatName: string;           //String of the format
+    operandTypes: OperandType[];  //List of operands for format
+    length: number;      //Instruction length, in bytes
+}
+
+
+/**
+ * Used internally by the parser to represent a Symbol.
+ * 
+ * The symbol.codeLine.label field is the symbol name.
+ * I THINK symbol.codeLine.operation would determine what 'type' of symbol it is, thus determining
+ * how to resolve the symbol. For instance, machine instructions are a type of symbol that have a length
+ * immediately upon recognition, but their offset may not be known immediately:
+ *      1) An ORG above it that depends on a lower symbol would shift it
+ *      2) A DC statement above it can depend on lower symbols that would shift it
+ *      3) A LTORG may have a literal using a length of a lower symbol as well
+ * 
+ * However, a DS also has an offset and length, but both may be dependent on later symbols.
+ * EQU is the same story.
+ * 
+ * Based on this link:
+ * https://www.ibm.com/docs/en/hla-and-tf/1.6.0?topic=statements-equ-instruction
+ * 
+ * It seems like EQU can also essentially define a new symbol like DS:
+ * A   DS   CL40
+ * B   EQU  A,20,C'X'
+ * 
+ * This defines B to be the same address (or offset) as A, but a length field of 20, and a type of X.
+ * I think it's equivalent to this:
+ * A   DS   CL40
+ *     ORG  A
+ * B   DS   XL20
+ *     ORG  A+L'A
+ * 
+ * The MACRO directive is also different, because the operands of it become symbols themselves...
+ * 
+ * The 'parsed' field I think can be dependent on the type of symbol being parsed. It can be a data structure that makes it easy to
+ * evaluate a particular kind of symbol is resolved or not or it could be unused. Up to the implementer.
+ * 
+ * You can cast it as needed like: `  let myFmtObject: MyFmtInterface = symbol.parsed as MyFmtInterface   `
+ */
+export interface SymbolEntry {
+    // All these fields should be fillable when we create the symbol
+    name: string;            // Label of symbol
+    codeLine: CodeLine;      // Line of code the symbol came from
+    nearestCSECT: string;    // or DSECT -- for certain uses of a symbol, a register may be necessary, in which case the USING of a CSECT or DSECT is how we get it
+    resolved: boolean;
+    parsed: any;       // allow for symbol-specific parsing -- this could be populated before it's resolved to make evaluation value easier
+    datatype: string;        // 'character', 'fullword', 'hex', etc. - relevant to certain instructions
+
+    // These fields may require iteration. When we know both of these values, the symbol is resolved.
+    // Should we include a multiplier as well? DS and DC can have multipliers, but their 'length' used in something like
+    // MVC/PACK/UNPK will still just be the length attribute, not length*multiplier. 
+    offset: number;
+    length: number;
+}
+
+/**
+ * Object for DSECT table in parser/preprocessor 
+ * 
+ * Moved from DsectParser.ts
+ *  
+ */
+export interface DSinterface {
+    Name: string;
+    DStype: string;
+    bytelength: number;
+    multiplier: number;
+    length?: number;          //optional
+    offset: number;
+    
+}

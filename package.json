@@ -1,0 +1,83 @@
+{
+  "name": "hlasmtest",
+  "displayName": "HLASMtest",
+  "description": "tester for HLASM code as a Vscode extension",
+  "version": "0.0.1",
+  "engines": {
+    "vscode": "^1.96.0"
+  },
+  "categories": [
+    "Other"
+  ],
+  "activationEvents": [],
+  "main": "./out/extension.js",
+  "contributes": {
+    "views": {
+      "hlasmview": [
+        {
+          "icon": "images/views/history.svg",
+          "type": "webview",
+          "id": "hlasmview",
+          "name": "Calico Colors"
+        }
+      ]
+    },
+    "viewsContainers": {
+      "panel": [
+        {
+          "id": "hlasmview",
+          "title": "HLASM Interpreter",
+          "icon": "images/views/history.svg"
+        }
+      ]
+    },
+    "menus": {
+      "editor/context": [
+        {
+          "command": "hlasmtest.loaddsect",
+          "group": "HLASM",
+          "when": "editorTextFocus"
+        },
+        {
+          "command": "hlasmtest.loadcsect",
+          "group": "HLASM",
+          "when": "editorTextFocus"
+        }
+      ]
+    },
+    "commands": [
+      {
+        "command": "hlasmtest.loaddsect",
+        "title": "Load DSECT"
+      },
+      {
+        "command": "hlasmtest.loadcsect",
+        "title": "Load Assembly Code"
+      }
+    ]
+  },
+  "scripts": {
+    "vscode:prepublish": "npm run build",
+    "build": "(tsc -p ./) && (cd ui && npm run build)",
+    "watch": "tsc -watch -p ./",
+    "watch-ui": "cd ui && npm run watch",
+    "pretest": "npm run build && npm run lint",
+    "lint": "eslint src",
+    "test": "vscode-test",
+    "postinstall": "(cd ui && npm install)"
+  },
+  "devDependencies": {
+    "@types/mocha": "^10.0.10",
+    "@types/node": "20.x",
+    "@types/vscode": "^1.96.0",
+    "@typescript-eslint/eslint-plugin": "^8.17.0",
+    "@typescript-eslint/parser": "^8.17.0",
+    "@vscode/test-cli": "^0.0.10",
+    "@vscode/test-electron": "^2.4.1",
+    "eslint": "^9.16.0",
+    "typescript": "^5.7.2"
+  },
+  "dependencies": {
+    "regex": "^6.0.1"
+  }
+}
