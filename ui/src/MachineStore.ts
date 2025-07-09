@@ -101,6 +101,15 @@ const useMachineStore = create<MachineStore>((_set, get) => {
             });
         }),
 
+        clearFunc: setter((state) => {
+            state.running = true;
+            VsCodeApi.postMessage({
+                type: 'reset-machine-state',
+                machineState: get().machine,
+            });
+            
+        }),
+
         stopInterpreter: () => {
             VsCodeApi.postMessage({
                 type: 'stop-interpreter',
@@ -123,52 +132,7 @@ const useMachineStore = create<MachineStore>((_set, get) => {
             if (!match) return;
 
             state.machine.memory.memory[page][idx] = parseInt(value, 16);
-        }),
-
-        clearFunc: setter((state, newMachine) => {
-            state.running = true; //Maintain running state
-
-            state.loaded = true; //Loading is set to false because were resetting
-                              //values not loading them.
-            state.machine = newMachine; 
-
-            let newMem = new Memory(); //New memory object
-
-            newMachine.memory = newMem.memory; //Clear memory utilzing memory object.
-
-            newMachine.psw = 0; //Reset psw.
-
-            console.log(newMachine.psw);
-
-            newMachine.rawCode = ' '; //Reset rawCode.
-
-            console.log(newMachine.rawCode);
-
-            newMachine.statusBits = 0; //Reset the condition code.
-
-            console.log(newMachine.statusBits);
-
-            newMachine.pswStored = 0; //Reset values stored within PSW.
-
-            console.log(newMachine.pswStored);
-
-            newMachine.parseCode.splice(0, state.machine.parsedCode.length); //Clear parsed instructions
-
-            
-         
-            newMachine.dsect_parser.splice(0, state.machine.parsedCode.length); //Clear parsed labels
-
-            newMachine.wto = ' ';
-
-            newMachine.registers.fill(0);
-
-            
-
         })
-        //clear memory
-        //clear text from dsect
-        //any text clear out
-
     });
 });
 

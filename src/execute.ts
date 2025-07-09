@@ -383,14 +383,7 @@ export function execute(machine:IMachineState): boolean {
             remainder = dividend % divisor - 1;
 
            
-
-            console.log(obtainLitVal);
-
         }
-
-        
-        console.log(remainder);
-        console.log(quotient);
     
         machine.registers[evenReg] = remainder;
         machine.registers[oddReg] = quotient;

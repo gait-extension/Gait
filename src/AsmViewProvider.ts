@@ -89,6 +89,59 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
                         this.runInterpreterSBS();
                         break;
                     }
+                case 'reset-machine-state':
+                    {
+
+                        this.machineState.registers.R0 = 0;
+                        this.machineState.registers.R1 = 0;
+                        this.machineState.registers.R2 = 0;
+                        this.machineState.registers.R3 = 0;
+                        this.machineState.registers.R4 = 0;
+                        this.machineState.registers.R5 = 0;
+                        this.machineState.registers.R6 = 0;
+                        this.machineState.registers.R8 = 0;
+                        this.machineState.registers.R9 = 0;
+                        this.machineState.registers.R10 = 0;
+                        this.machineState.registers.R11 = 0;
+                        this.machineState.registers.R12 = 0;
+                        this.machineState.registers.R13 = 0;
+                        this.machineState.registers.R14 = 0;
+                        this.machineState.registers.R15 = 0;
+
+                        console.log(this.machineState.registers.R3);
+
+
+                        this.machineState.psw = 0;  //Reset the psw.
+
+                        this.machineState.pswStored = 0;    //Clear the data out of the psw.
+
+                        this.machineState.wto = ' ';    //Initlize wto with empty string to reset.
+
+                        this.machineState.rawCode = ' ';    //Initlaize rawCode with empty string to reset.
+
+                        this.machineState.statusBits = 0;   //Reset the condition code.
+
+                        let newMem = new Memory();  //Object acting as new memory allocation.
+
+                        this.machineState.memory = newMem; //Reset the memory by initilizing
+                                                           //current memory state with object
+                                                           //containing new memory allocation.
+
+                        this.machineState.parsedCode.splice(0, this.machineState.parsedCode.length); //Clear the allocated instructions within the CSECT.
+
+                        this.machineState.dsectParsed.splice(0, this.machineState.dsectParsed.length); //Clear the allocated labeles within the DSECT.
+
+                        this.clearFunc();
+
+                        setMem();
+                        
+                        break;
+
+                        //clear memory
+                        //clear text from dsect
+                        //any text clear out
+
+                    }
                 case 'stop-interpreter':
                     {
                         this.running = false;
@@ -143,6 +196,18 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
         // Once done, this updates the UI
         this._view?.show?.(true);
         this._view?.webview.postMessage({ type: 'vm-run-update', machineState: this.machineState});
+    }
+
+    //runner for when clear button pressed.
+    public clearFunc() {
+        
+        let ranInstruction = execute(this.machineState);
+        if(!ranInstruction) this.machineState.psw = 0;
+
+        //Once done, update the UI
+        this._view?.show?.(true);
+        this._view?.webview.postMessage({ type: 'vm-run-update', machineState: this.machineState});
+
     }
 
     public interpret_dsect() {

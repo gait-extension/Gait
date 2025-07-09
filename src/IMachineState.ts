@@ -2,6 +2,7 @@ import Memory from "./Memory";
 import { DSinterface } from "./ParserInterfaces";
 import { Instruction } from "./ParserInterfaces";
 
+//Register names
 export type RegisterName = 'R0' | 'R1' | 'R2' | 'R3' | 'R4' | 'R5' | 'R6' | 'R7' | 'R8' | 'R9' | 'R10' | 'R11' | 'R12' | 'R13' | 'R14' | 'R15';
 
 interface IMachineState {
@@ -24,14 +25,14 @@ interface IMachineState {
         R15: number
     };
     
-    psw: number;
-    pswStored: number;
-    statusBits: number;
+    psw: number;    //Program status word which contains the ILC, CC, Program Mask and the Instruction Address
+    pswStored: number;  //Return address is stored after a jump for example.
+    statusBits: number; //Status bits represents the condition code for an instruction.
     rawCode: string;
-    memory: Memory;
-    dsectParsed: DSinterface[];
-    parsedCode: Instruction[];
-    wto: string;
+    memory: Memory;     //Allocates memory
+    dsectParsed: DSinterface[];     //Contains parsed data derived from DSECT i.e labele.
+    parsedCode: Instruction[];      //Contains pasrsed instruction data from the CSECT
+    wto: string;    
 };
 
 export default IMachineState;
