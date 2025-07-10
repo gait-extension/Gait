@@ -1,5 +1,7 @@
 {
 	"compilerOptions": {
+		"allowJs": true,
+		"resolveJsonModule": true,
 		"module": "Node16",
 		"target": "ES2022",
 		"outDir": "out",

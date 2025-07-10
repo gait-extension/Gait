@@ -105,7 +105,8 @@ const useMachineStore = create<MachineStore>((_set, get) => {
             state.running = true;
             VsCodeApi.postMessage({
                 type: 'reset-machine-state',
-                machineState: get().machine,
+                machineState: get().machine
+                
             });
             
         }),

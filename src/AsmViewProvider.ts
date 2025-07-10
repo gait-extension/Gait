@@ -5,6 +5,7 @@ import Memory from './Memory';
 import { csectParser } from './CsectParser';
 import { execute } from './execute';
 
+
 export default class AsmViewProvider implements vscode.WebviewViewProvider {
 
     public static readonly viewType = 'hlasmview';
@@ -131,9 +132,7 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
 
                         this.machineState.dsectParsed.splice(0, this.machineState.dsectParsed.length); //Clear the allocated labeles within the DSECT.
 
-                        this.clearFunc();
-
-                        setMem();
+                        this.clearFunc(); //Call the function clearFunc to execute the function.
                         
                         break;
 
@@ -189,6 +188,7 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
     //runner for when step button pressed
     public runInterpreterSBS() {
 
+        //The code on lines 192 and 193 execute instructions
         let ranInstruction = execute(this.machineState);
         if(!ranInstruction) this.machineState.psw = 0;
         
@@ -198,11 +198,8 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
         this._view?.webview.postMessage({ type: 'vm-run-update', machineState: this.machineState});
     }
 
-    //runner for when clear button pressed.
+     //runner for when clear button pressed.
     public clearFunc() {
-        
-        let ranInstruction = execute(this.machineState);
-        if(!ranInstruction) this.machineState.psw = 0;
 
         //Once done, update the UI
         this._view?.show?.(true);
