@@ -16,7 +16,8 @@ export function dsect_parser(dsectLine: string, offsetCounter: number): DSinterf
             DStype: 'name field',
             bytelength: 0,
             multiplier: 0,
-            offset: 0
+            offset: 0,
+            value: 0
         };
         return DSECTNAME;
     }
@@ -123,7 +124,58 @@ export function dsect_parser(dsectLine: string, offsetCounter: number): DSinterf
             return DSobj;
         }
     }
+    //case for DC:
+    else if(tokens[1] === "DC"){
 
+        /*
+            Format: label DC rSLn'value'
+
+            r = Repitition Factor
+
+            S = Storage Class
+            
+            Ln = Length
+
+            Value = Constant value that is enclosed in single quotes.
+        */
+
+        //List of data types supported
+
+        //Case for Define Constant
+         //case for CharacterLength:
+        if(tokens[2]?.includes("F")){
+            let DCFLtokens = tokens[2].match(/F'[^']+'F'\d+'/) || [];
+
+            let constVal;
+            //If a numerical value exist
+            //within the single quotes.
+
+            console.log(constVal);
+
+            let DSobj: DSinterface = {
+                Name: tokens[0] || '',
+                DStype: 'DCFullword',
+                multiplier: 0,
+                offset: offsetCounter,
+                bytelength: 4,
+                value: constVal
+            };
+
+            return DSobj;
+        }else{ //Don't forget an else statement otherwise DSinterface will throw an error.
+
+            //case for DCtypes that are not yet supported
+            let DSobj: DSinterface = {
+                Name: tokens[0] || '',
+                DStype: 'Unsupported',
+                multiplier: 0,
+                offset: 0,
+                bytelength: 0
+            };
+
+            return DSobj;
+        }
+    }
     //case for EQU 
     else if(tokens[1] === "EQU"){
 
@@ -133,13 +185,11 @@ export function dsect_parser(dsectLine: string, offsetCounter: number): DSinterf
             DStype: 'EQUATES',
             multiplier: 0,
             offset: offsetCounter,
-            bytelength: 0
+            bytelength: 0,
         };
 
         return DSobj;
-
     }
-
     //case for END
     else if(tokens[1] === "END"){
         

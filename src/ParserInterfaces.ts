@@ -143,5 +143,8 @@ export interface DSinterface {
     multiplier: number;
     length?: number;          //optional
     offset: number;
+    value?: number;            //optional, only for defined constants
+                               //containing values i.e F'125'
+                               //would contain value 125.
     
 }

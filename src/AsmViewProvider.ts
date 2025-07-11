@@ -92,7 +92,7 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
                     }
                 case 'reset-machine-state':
                     {
-
+                        //Initilize registers to zero
                         this.machineState.registers.R0 = 0;
                         this.machineState.registers.R1 = 0;
                         this.machineState.registers.R2 = 0;
@@ -108,8 +108,6 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
                         this.machineState.registers.R13 = 0;
                         this.machineState.registers.R14 = 0;
                         this.machineState.registers.R15 = 0;
-
-                        console.log(this.machineState.registers.R3);
 
 
                         this.machineState.psw = 0;  //Reset the psw.
@@ -132,13 +130,9 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
 
                         this.machineState.dsectParsed.splice(0, this.machineState.dsectParsed.length); //Clear the allocated labeles within the DSECT.
 
-                        this.clearFunc(); //Call the function clearFunc to execute the function.
+                        this.clearFunc(); //Call the function clearFunc to update the UI.
                         
                         break;
-
-                        //clear memory
-                        //clear text from dsect
-                        //any text clear out
 
                     }
                 case 'stop-interpreter':
@@ -188,7 +182,7 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
     //runner for when step button pressed
     public runInterpreterSBS() {
 
-        //The code on lines 192 and 193 execute instructions
+        //The two code lines below execute instructions
         let ranInstruction = execute(this.machineState);
         if(!ranInstruction) this.machineState.psw = 0;
         
