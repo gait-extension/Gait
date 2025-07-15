@@ -84,6 +84,7 @@ MAIN     DS    0H
          ST    R7,TEST_RX4 //STORE NUMERIC VALUE 4
          D     R4,TEST_RX4 //DIVIDE BY NUMERIC VALUE 4 WITHIN LABEL
 *
+         A     R8,TEST_DCB1
 * Write Hello world                                                 
          MVC   DSA_WTOTEXT,=C'Hello World!'                            
          LHI   R1,80                                    
@@ -207,7 +208,9 @@ DSA_NEXTFIB DS    F
 TEST_RX1    DS    F
 TEST_RX2    DS    F
 TEST_RX3    DS    F
-TEST_RX4    DS    F                                                     
+TEST_RX4    DS    F
+TEST_DCB1   DC    F'4'
+TEST_DCB2   DC    F'8'                                                     
 DSA_LEN     EQU   *-DSA                                                 
 *                                                                       
          END   HELODEMO                                                 

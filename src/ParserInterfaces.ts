@@ -137,8 +137,8 @@ export interface SymbolEntry {
  *  
  */
 export interface DSinterface {
-    Name: string;
-    DStype: string;
+    Name: string;       //Label name
+    DStype: string;     
     bytelength: number;
     multiplier: number;
     length?: number;          //optional
@@ -146,5 +146,6 @@ export interface DSinterface {
     value?: number;            //optional, only for defined constants
                                //containing values i.e F'125'
                                //would contain value 125.
+    isDC: boolean;             //Validates if label associated is a declared constant
     
 }

@@ -185,6 +185,8 @@ export function execute(machine:IMachineState): boolean {
    
     let stringVal;
 
+      console.log(op[1].operandType, "here");
+
         if(op[1].operandType === "special"){
             //Operand type is type special.
             //This contains a numeric value parsed
@@ -206,6 +208,7 @@ export function execute(machine:IMachineState): boolean {
             let offsetvalue = toregister + tempdisplace;
 
             stringVal = machine.memory.readFullword(offsetvalue);
+
 
 
         }
@@ -530,6 +533,8 @@ export function execute(machine:IMachineState): boolean {
 
   else if(machine.parsedCode[machine.psw].codeLine.operation === "L"){
     
+    //L   R8,TEST_DC1
+
     let regval = op[0].baseReg;
 
     //load fullword register into address in operand 1
@@ -537,7 +542,14 @@ export function execute(machine:IMachineState): boolean {
     let srcDisp = op[1].displacement || 0;
     let offsetvalue = srcAddr + srcDisp;
 
-    machine.registers[regval] = machine.memory.readFullword(offsetvalue);
+    let numtoload = machine.memory.readFullword(offsetvalue);
+
+    //console.log(numtoload, "here");
+    
+    machine.registers[regval] = numtoload;
+
+
+
     machine.psw++;
   } else if (machine.parsedCode[machine.psw].codeLine.operation === "DS") {
     machine.psw++;
