@@ -134,18 +134,6 @@ export function dsect_parser(dsectLine: string, offsetCounter: number): DSinterf
     //case for DC:
     else if(tokens[1] === "DC"){
 
-        /*
-            Format: label DC rSLn'value'
-
-            r = Repitition Factor
-
-            S = Storage Class
-            
-            Ln = Length
-
-            Value = Constant value that is enclosed in single quotes.
-        */
-
         //List of data types supported
         if(tokens[2]?.includes("F")){
             //If a numerical value exist
