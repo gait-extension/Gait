@@ -84,6 +84,26 @@ MAIN     DS    0H
          ST    R7,TEST_RX4 //STORE NUMERIC VALUE 4
          D     R4,TEST_RX4 //DIVIDE BY NUMERIC VALUE 4 WITHIN LABEL
 *
+* Test RRE instruction Types
+         LA    R4,5        //LOAD REGISTER 4 WITH 5
+         LA    R5,4        //LOAD REGISTER 5 WITH 4
+         AGR   R4,R5       //REGISTER 4 SHOULD CONTAIN 9
+         SGR   R4,R5       //REGISTER 4 SHOULD CONTAIN 5
+         CGR   R4,R5       //statusBits(CC) SHOULD BE 2 R4 > R5
+         LGR   R6,R4       //LOAD THE VALUE IN R4 INTO R6 (5)
+*
+*        LOGICAL OPERATIONS BELOW
+*
+         NGR   R4,R5       //statusBits(CC) should BE 1 R4 & R5 != NULL 
+*                            BOTH VALUES EXIST
+
+         OGR   R4,R5       //statusBits(CC) should BE 1 R4 & R5 != NULL
+*                            BOTH VALUES EXIST
+
+         XGR   R4,R5       //statusBits(CC) should BE 0 SINCE 
+*                            BOTH VALUES EXIST
+*
+* Test DC Declarations
          A     R8,TEST_DCB1
 * Write Hello world                                                 
          MVC   DSA_WTOTEXT,=C'Hello World!'                            
