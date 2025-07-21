@@ -16,7 +16,10 @@ export function dsect_parser(dsectLine: string, offsetCounter: number): DSinterf
             DStype: 'name field',
             bytelength: 0,
             multiplier: 0,
-            offset: 0
+            offset: 0,
+            isDC: false,    //If a defined constant, set to true
+            
+            
         };
         return DSECTNAME;
     }
@@ -40,7 +43,8 @@ export function dsect_parser(dsectLine: string, offsetCounter: number): DSinterf
                 length: Number(CLtokens[2]),
                 multiplier: Number(CLtokens[1]),
                 bytelength: (Number(CLtokens[1]) * Number(CLtokens[2])),
-                offset: offsetCounter
+                offset: offsetCounter,
+                isDC: false
             };
 
             return DSobj;
@@ -61,7 +65,8 @@ export function dsect_parser(dsectLine: string, offsetCounter: number): DSinterf
                 DStype: 'Halfword',
                 multiplier: Number(Htokens[1]),
                 offset: offsetCounter,
-                bytelength: (2 * Number(Htokens[1]))
+                bytelength: (2 * Number(Htokens[1])),
+                isDC: false
             };
 
             return DSobj;
@@ -82,7 +87,8 @@ export function dsect_parser(dsectLine: string, offsetCounter: number): DSinterf
                 DStype: 'Fullword',
                 multiplier: Number(Ftokens[1]),
                 offset: offsetCounter,
-                bytelength: (4 * Number(Ftokens[1]))
+                bytelength: (4 * Number(Ftokens[1])),
+                isDC: false
             };
 
             return DSobj;
@@ -103,7 +109,8 @@ export function dsect_parser(dsectLine: string, offsetCounter: number): DSinterf
                 DStype: 'Double',
                 multiplier: Number(Dtokens[1]),
                 offset: offsetCounter,
-                bytelength: (4 * Number(Dtokens[1]))
+                bytelength: (4 * Number(Dtokens[1])),
+                isDC: false
             };
 
             return DSobj;
@@ -117,13 +124,53 @@ export function dsect_parser(dsectLine: string, offsetCounter: number): DSinterf
                 DStype: 'Unsupported',
                 multiplier: 0,
                 offset: 0,
-                bytelength: 0
+                bytelength: 0,
+                isDC: false
             };
 
             return DSobj;
         }
     }
+    //case for DC that are not yet fully functional
+    else if(tokens[1] === "DC"){
 
+        //List of data types supported
+        if(tokens[2]?.includes("F")){
+            //If a numerical value exist
+            //within the single quotes.
+
+            let valStr = tokens[2];     //obtain the string
+            let firstTicNum = valStr.indexOf("'"); //obtain the index of the first tick
+            let lastTicNum = valStr.indexOf("'", firstTicNum+1); //obtain the index of the second tick
+            let sliceFinal = valStr.substring(firstTicNum+1, lastTicNum); //obtain the numeric value
+            let literal = parseInt(sliceFinal); //convert to integer
+
+            let DSobj: DSinterface = {
+                Name: tokens[0] || '',
+                DStype: 'DCFullword',
+                multiplier: 0,
+                offset: offsetCounter,
+                bytelength: 4,
+                value: literal,
+                isDC: true
+            };
+
+            return DSobj;
+        }else{ //Don't forget an else statement otherwise DSinterface will throw an error.
+
+            //case for DCtypes that are not yet supported
+            let DSobj: DSinterface = {
+                Name: tokens[0] || '',
+                DStype: 'Unsupported',
+                multiplier: 0,
+                offset: 0,
+                bytelength: 0,
+                isDC: true
+            };
+
+            return DSobj;
+        }
+    }
     //case for EQU 
     else if(tokens[1] === "EQU"){
 
@@ -133,13 +180,12 @@ export function dsect_parser(dsectLine: string, offsetCounter: number): DSinterf
             DStype: 'EQUATES',
             multiplier: 0,
             offset: offsetCounter,
-            bytelength: 0
+            bytelength: 0,
+            isDC: false
         };
 
         return DSobj;
-
     }
-
     //case for END
     else if(tokens[1] === "END"){
         
@@ -149,7 +195,8 @@ export function dsect_parser(dsectLine: string, offsetCounter: number): DSinterf
             DStype: 'END',
             multiplier: 0,
             offset: 0,
-            bytelength: 0
+            bytelength: 0,
+            isDC: false
         };
 
         return DSobj;
@@ -162,7 +209,8 @@ export function dsect_parser(dsectLine: string, offsetCounter: number): DSinterf
                 DStype: 'Unsupported',
                 multiplier: 0,
                 offset: 0,
-                bytelength: 0
+                bytelength: 0,
+                isDC: false
             };
 
             return DSobj;
@@ -171,3 +219,5 @@ export function dsect_parser(dsectLine: string, offsetCounter: number): DSinterf
     //18EXXXX addresssing idea
     //(just prefix offsets with 0x18E to make it look like a real address)
 }
+
+//Add to the constructor of 

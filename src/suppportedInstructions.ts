@@ -18,6 +18,15 @@ export function getInstruction(instruction: string): InstructionSpec {
     formatName - Instruciton Type
     operand type - What kind of instruction it is.
     length - number of bytes the instruction allocates.
+
+    NOTE:
+    
+    REGARDING 32-Bit and 64-Bit instructions:
+
+    Based on the architecture of this product, there is no difference
+    between the logic of these instructions. They (may) perform the same
+    functionalites. Just in case, make sure to check official IBM documentation
+    to ensure the functionalities are same or different.
 */
 
 export const formats: InstructionFormat[] = [
@@ -81,6 +90,16 @@ export const formats: InstructionFormat[] = [
         operandTypes:["immediate"],
         length: 0
     }
+
+/* 
+    {
+        formatName: "SI",
+        operandType:["storage-and-immediate"]
+        length: 4   //Two halfwords
+
+    }
+ */
+
 ];
 
 export const supportedInstructions: InstructionSpec[] = [
@@ -226,7 +245,58 @@ export const supportedInstructions: InstructionSpec[] = [
     },
     {
         mnemonic: "DS",
-        name: "Data Section??",
+        name: "Defined Storage",
         format: formats[11] //Dummy
+    },
+    {
+        mnemonic: "AGR",
+        name: "Add Register (64 Bit-Registers)",
+        format: formats[2] //RRE
+    },
+    {
+        mnemonic: "SGR",
+        name: "Subtract Register (64 Bit-Registers)",
+        format: formats[2] //RRE
+    },
+    {
+        mnemonic: "CGR",
+        name: "Compare (64 Bit-Registers)",
+        format: formats[2] //RRE
+    },
+    {
+        mnemonic: "NGR",
+        name: "AND Register (64 Bit-Registers)",
+        format: formats[2] //RRE
+    },
+    {
+        mnemonic: "OGR",
+        name: "OR Register (64 Bit-Registers)",
+        format: formats[2] //RRE
+    },
+    {
+        mnemonic: "XGR",
+        name: "XOR Register (64 Bit-Registers)",
+        format: formats[2] //RRE
+    },
+    {
+        mnemonic: "LGR",
+        name: "Load Register (64 Bit-Registers)",
+        format: formats[2] //RRE 
     }
+
+    /* 
+    
+    Here are the instructions that need to be implemented.
+
+        mnemonic: "BRC",
+        name: "Branch Relative on Condition"
+        format: formats[]
+
+    {
+
+
+
+
+    }
+ */
 ];

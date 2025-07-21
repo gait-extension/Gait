@@ -64,7 +64,8 @@
     "pretest": "npm run build && npm run lint",
     "lint": "eslint src",
     "test": "vscode-test",
-    "postinstall": "(cd ui && npm install)"
+    "postinstall": "(cd ui && npm install)",
+    "start": "cls && npm run build && npm run watch-ui"
   },
   "devDependencies": {
     "@types/mocha": "^10.0.10",
