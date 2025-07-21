@@ -77,14 +77,27 @@ MAIN     DS    0H
          S     R4,TEST_RX2 //SUBTRACT VALUE 1 FROM REGISTER 4
 *
          LA    R6,2        //LOAD REGISTER 6 WITH 2
-         ST    R6,TEST_RX3 //STORE NUMERIC VALUE 2
+         ST    R6,TEST_RX3 //STORE NUMERIC VALUE 2 INTO TEST_RX3
          M     R4,TEST_RX3 //MULTIPLY BY 2
 *
          LA    R7,4        //LOAD REGISTER 7 WITH 4
-         ST    R7,TEST_RX4 //STORE NUMERIC VALUE 4
+         ST    R7,TEST_RX4 //STORE NUMERIC VALUE 4 INTO TEST_RX4
          D     R4,TEST_RX4 //DIVIDE BY NUMERIC VALUE 4 WITHIN LABEL
+*                            QUOTIENT 
+* CLEAR REGISTERS 3,4,5,6,7
+*
+         SR    R3,R3
+         SR    R4,R4
+         SR    R5,R5
+         SR    R6,R6
+         SR    R7,R7
+*
+* ALLOCATE VALUES WITHIN STORAGE
+*
+         LA    R3,TEST_RX1
 *
 * Test RRE instruction Types
+*
          LA    R4,5        //LOAD REGISTER 4 WITH 5
          LA    R5,4        //LOAD REGISTER 5 WITH 4
          AGR   R4,R5       //REGISTER 4 SHOULD CONTAIN 9
@@ -92,7 +105,7 @@ MAIN     DS    0H
          CGR   R4,R5       //statusBits(CC) SHOULD BE 2 R4 > R5
          LGR   R6,R4       //LOAD THE VALUE IN R4 INTO R6 (5)
 *
-*        LOGICAL OPERATIONS BELOW
+* LOGICAL OPERATIONS
 *
          NGR   R4,R5       //statusBits(CC) should BE 1 R4 & R5 != NULL 
 *                            BOTH VALUES EXIST
@@ -113,11 +126,12 @@ MAIN     DS    0H
 *                                     
 * (RX Instructions) Fullword Literal Arithmetic
 *
-         LA    R4,2
-         A     R4,=F'2'
-         S     R4,=F'1'
-         M     R4,=F'2'
-         D     R4,=F'4'
+         LA    R4,2     //INITIALIZE 2 INTO REGISTER 4 (R4 = 2)
+         A     R4,=F'2' //ADD 2 TO VALUE IN REGISTER 4 (R4 = 4)
+         S     R4,=F'1' //SUBTRACT 1 FROM VALUE IN REGISTER (R4 = 3)
+         M     R4,=F'2' //MULTIPLY 2 BY VALUE IN REGISTER 4 (R4 = 6)
+         D     R4,=F'4' //DIVIDE VALUE IN REGISTER 4 BY 4 
+*                        (R4 = 2 (REMAINDER) AND R5 = 1 (QUOTIENT))
 *
 *
 * CLEAR REGISTERS 4,6,7
