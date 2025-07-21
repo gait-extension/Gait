@@ -131,7 +131,7 @@ export function dsect_parser(dsectLine: string, offsetCounter: number): DSinterf
             return DSobj;
         }
     }
-    //case for DC:
+    //case for DC that are not yet fully functional
     else if(tokens[1] === "DC"){
 
         //List of data types supported

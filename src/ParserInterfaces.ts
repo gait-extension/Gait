@@ -31,11 +31,23 @@ export type OperandType = "register" | "base-displacement" | "base-displacement-
 
 /**
  * Real instruction operand -- All operands ultimately resolve to:
- *      - base register
- *      - index register
- *      - displacement 
- *      - immediate value
- *      - mask (conditional branches, ICM, etc)
+ * 
+ *      - baseReg - A general register used at execution time to form an Effective Address.
+ * 
+ *      - indexReg - One of the general purpose registers 1 through 15 specified by the index register specification digit in an RX-Type Instruction.
+ * 
+ *      - displacement - An unsigend 12-bit integer field in an addressing halfword used in generating Effective Addresses.
+ * 
+ *      - immediate value (Immediate Operand) - An instruction's operand contained in a field of the instruction itself.
+ * 
+ *      - mask - (conditional branches, ICM, etc)
+ *               (1) A bit in an instruction controlling its behavior.
+ *               (2) A bit in the FPCR controlling the actions to be
+ *                   taken when an exception condition occurs. 
+ *               (3) The program mask in the PSW.  
+ * 
+ *              (conditional branches, ICM, etc)
+ *              
  * 
  * I figure we always fill out all fields and initialize them to zero. This way the execution side doesn't have to do stupid
  * TS type checking. The execution will only be using fields that the parser has already validated are present.
