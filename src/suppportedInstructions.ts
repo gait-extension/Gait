@@ -282,6 +282,21 @@ export const supportedInstructions: InstructionSpec[] = [
         mnemonic: "LGR",
         name: "Load Register (64 Bit-Registers)",
         format: formats[2] //RRE 
+    },
+    {
+        mnemonic: "SR",
+        name: "Subtract Register",
+        format: formats[2] //RR
+    },
+    {
+        mnemonic: "MR",
+        name: "Multiply Register",
+        format: formats[2] //RR
+    },
+    {
+        mnemonic: "AR",
+        name: "Add Register",
+        format: formats[2] //RR
     }
 
     /* 
@@ -323,6 +338,7 @@ export const supportedInstructions: InstructionSpec[] = [
         name: "Load Positive",
         format: formats[2] //RR
     },
+    
 
 
 
