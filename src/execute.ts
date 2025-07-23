@@ -185,6 +185,8 @@ export function execute(machine:IMachineState): boolean {
    
     let stringVal;
 
+      console.log(op[1].operandType, "here");
+
         if(op[1].operandType === "special"){
             //Operand type is type special.
             //This contains a numeric value parsed
@@ -206,6 +208,7 @@ export function execute(machine:IMachineState): boolean {
             let offsetvalue = toregister + tempdisplace;
 
             stringVal = machine.memory.readFullword(offsetvalue);
+
 
 
         }
@@ -1119,6 +1122,8 @@ else if(machine.parsedCode[machine.psw].codeLine.operation === "CLI"){
 
   else if(machine.parsedCode[machine.psw].codeLine.operation === "L"){
     
+    //L   R8,TEST_DC1
+
     let regval = op[0].baseReg;
 
     //load fullword register into address in operand 1
@@ -1126,14 +1131,211 @@ else if(machine.parsedCode[machine.psw].codeLine.operation === "CLI"){
     let srcDisp = op[1].displacement || 0;
     let offsetvalue = srcAddr + srcDisp;
 
-    machine.registers[regval] = machine.memory.readFullword(offsetvalue);
+    let numtoload = machine.memory.readFullword(offsetvalue);
+
+    //console.log(numtoload, "here");
+    
+    machine.registers[regval] = numtoload;
+
+
+
     machine.psw++;
 
     
   } else if (machine.parsedCode[machine.psw].codeLine.operation === "DS") {
     machine.psw++;
     return execute(machine);
+  } else if(machine.parsedCode[machine.psw].codeLine.operation === "AGR"){
+
+      machine.registers[op[0].baseReg] = machine.registers[op[0].baseReg] + machine.registers[op[1].baseReg];
+
+      let testval = machine.registers[op[0].baseReg];
+
+      if(testval === 0){
+        machine.statusBits = 0;
+      }else if(testval < 0){
+        machine.statusBits = 1;
+      }else if(testval > 0){
+        machine.statusBits = 2;
+      }else{
+        machine.statusBits = 3;
+      }
+
+      machine.psw++;
+
+  } else if(machine.parsedCode[machine.psw].codeLine.operation === "SGR"){
+    
+     machine.registers[op[0].baseReg] = machine.registers[op[0].baseReg] - machine.registers[op[1].baseReg];
+
+     let testval = machine.registers[op[0].baseReg];
+
+      if(testval === 0){
+        machine.statusBits = 0;
+      }else if(testval < 0){
+        machine.statusBits = 1;
+      }else if(testval > 0){
+        machine.statusBits = 2;
+      }else{
+        machine.statusBits = 3;
+      }
+
+     machine.psw++;
+
+  } else if(machine.parsedCode[machine.psw].codeLine.operation === "CGR"){
+
+            //get register
+    let registerval1 = machine.registers[op[0].baseReg];
+    let registerval2 = machine.registers[op[1].baseReg];
+    
+
+    if(registerval1 === registerval2){
+      machine.statusBits = 0;
+    }else if(registerval1 < registerval2){
+      machine.statusBits = 1;
+    }else if(registerval1 > registerval2){
+      machine.statusBits = 2;
+    }else{//The condition code cannot be set to 3
+
+      //No change to condition code
+      //need to maintain current state of
+      //condition code for next instruction
+      machine.statusBits = machine.statusBits; 
+    }
+
+    console.log(machine.statusBits, "CGR");
+
+    machine.psw++;
+  } else if(machine.parsedCode[machine.psw].codeLine.operation === "NGR"){
+
+    /* 
+      This performs the logical operation AND. The operations between pairs
+      of bits produce a result depending only on the values of the two
+      bits participating in the operation. Within the logic of this instruction
+      specifically, if both registers contain a value that is not null,
+      then the condition code is 1, if either one is null, then the 
+      condition code is 0.
+
+      AND 0 1
+        0 0 0
+        1 0 1
+    
+    */
+      let registerval1 = machine.registers[op[0].baseReg];
+      let registerval2 = machine.registers[op[1].baseReg];
+      
+
+      //If values exists between both registers
+      if(registerval1 !== null && registerval2 !== null){      
+        machine.statusBits = 1;
+       }else{
+        machine.statusBits = 0;
+       }
+
+       console.log(machine.statusBits, "NGR");
+
+    machine.psw++;
+  } else if(machine.parsedCode[machine.psw].codeLine.operation === "OGR"){
+
+    /*
+      This performs the logical operation OR. The operations between pairs
+      of bits produce a result depending only on the values of the two
+      bits participating in the operation.
+
+      OR 0 1
+       0 0 1
+       1 1 1
+
+    */
+
+    let registerval1 = machine.registers[op[0].baseReg];
+    let registerval2 = machine.registers[op[1].baseReg];
+
+    //If a value in registerval1 exists, then condition code
+    //equals one.
+    if(registerval1 !== null && registerval2 === null){
+      machine.statusBits = 1;
+
+     //If a value in registerval2 exists, then condition code
+     //equals one.
+    }else if(registerval1 === null && registerval2 !== null){
+      machine.statusBits = 1;
+
+      //If both values in registerval1 and registerval2 exists,
+      //then the condition code equals one.
+    }else if(registerval1 !== null && registerval2 !== null){ 
+      machine.statusBits = 1;
+
+      //If values exist in neither registerval1 and registerval2,
+      //then the condition code equals zero.
+    }else{
+      machine.statusBits = 0;
+    }
+
+    console.log(machine.statusBits, "OGR");
+
+    machine.psw++;
+
+  } else if(machine.parsedCode[machine.psw].codeLine.operation === "XGR"){
+
+    /*
+    This performs the logical operation OR. The operations between pairs
+    of bits produce a result depending only on the values of the two
+    bits participating in the operation.
+
+    XOR 0 1
+      0 0 1
+      1 1 0
+
+    */
+
+    let registerval1 = machine.registers[op[0].baseReg];
+    let registerval2 = machine.registers[op[1].baseReg];
+
+    if(registerval1 !== null && registerval2 === null){
+      machine.statusBits = 1;
+    }else if(registerval1 === null && registerval2 !== null){
+      machine.statusBits = 1;
+    }else{ //If both registers are null or both register values exist
+           //then machine status bits equals zero.
+      machine.statusBits = 0;
+    }
+
+    console.log(machine.statusBits, "XGR");
+
+    machine.psw++;
+
+  }else if(machine.parsedCode[machine.psw].codeLine.operation === "LGR"){
+    //set register in operand 0 to register in operand 1
+
+    machine.registers[op[0].baseReg] = machine.registers[op[1].baseReg];
+  
+    machine.psw++;
+
   }
+
+
+  /* 
+  else if(machine.parsedCode[machine.psw].codeLine.operation === "SLGR"){
+
+    machine.registers[op[0].baseReg] = machine.registers[op[0].baseReg] - machine.registers[op[1].baseReg];
+
+    let testval = machine.registers[op[0].baseReg];
+
+    if(testval > )
+    
+  }
+ */
+  //Desired Instruction psudocode below********
+  
+  /* else if (machine.parsedCode[machine.psw].codeLine.operation === "BRC"){
+
+      
+
+
+
+  }
+  
+*/
 
   return true;
 }

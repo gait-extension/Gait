@@ -18,6 +18,15 @@ export function getInstruction(instruction: string): InstructionSpec {
     formatName - Instruciton Type
     operand type - What kind of instruction it is.
     length - number of bytes the instruction allocates.
+
+    NOTE:
+    
+    REGARDING 32-Bit and 64-Bit instructions:
+
+    Based on the architecture of this product, there is no difference
+    between the logic of these instructions. They (may) perform the same
+    functionalites. Just in case, make sure to check official IBM documentation
+    to ensure the functionalities are same or different.
 */
 
 export const formats: InstructionFormat[] = [
@@ -81,6 +90,16 @@ export const formats: InstructionFormat[] = [
         operandTypes:["immediate"],
         length: 0
     }
+
+/* 
+    {
+        formatName: "SI",
+        operandType:["storage-and-immediate"]
+        length: 4   //Two halfwords
+
+    }
+ */
+
 ];
 
 export const supportedInstructions: InstructionSpec[] = [
@@ -226,89 +245,54 @@ export const supportedInstructions: InstructionSpec[] = [
     },
     {
         mnemonic: "DS",
-        name: "Data Section??",
+        name: "Defined Storage",
         format: formats[11] //Dummy
     },
     {
-        mnemonic: "MR",
-        name: "Multiply Register(64<-32)",
-        format: formats[2] //RR
+        mnemonic: "AGR",
+        name: "Add Register (64 Bit-Registers)",
+        format: formats[2] //RRE
     },
     {
-        mnemonic: "SR",
-        name: "Subtract Register(32)",
-        format: formats[2] //RR
+        mnemonic: "SGR",
+        name: "Subtract Register (64 Bit-Registers)",
+        format: formats[2] //RRE
     },
     {
-        mnemonic: "BC",
-        name: "Branch on Condition",
-        format: formats[2] //RX
+        mnemonic: "CGR",
+        name: "Compare (64 Bit-Registers)",
+        format: formats[2] //RRE
     },
     {
-        mnemonic: "AR",
-        name: "Add Register(32)",
-        format: formats[0] //RR
+        mnemonic: "NGR",
+        name: "AND Register (64 Bit-Registers)",
+        format: formats[2] //RRE
     },
     {
-        mnemonic: "OR",
-        name: "Or Registers",
-        format: formats[2] //RR
+        mnemonic: "OGR",
+        name: "OR Register (64 Bit-Registers)",
+        format: formats[2] //RRE
     },
     {
-        mnemonic: "BAL",
-        name: "Branch and Link",
-        format: formats[0] //RX-a
-    },   
-    {
-        mnemonic: "CLC",
-        name: "Compare Logical(character)",
-        format: formats[4] //SS-a
-    }, 
-    {
-        mnemonic: "BCR",
-        name: "Branch on Condition Register",
-        format: formats[2] //RR
+        mnemonic: "XGR",
+        name: "XOR Register (64 Bit-Registers)",
+        format: formats[2] //RRE
     },
     {
-        mnemonic: "SPM",
-        name: "Set Program Mask",
-        format: formats[2] //RR
-    },
+        mnemonic: "LGR",
+        name: "Load Register (64 Bit-Registers)",
+        format: formats[2] //RRE 
+    }
+
+    /* 
+    
+    Here are the instructions that need to be implemented.
+
+        mnemonic: "BRC",
+        name: "Branch Relative on Condition"
+        format: formats[]
+
     {
-        mnemonic: "IC",
-        name: "Insert Character",
-        format: formats[0] //RX-a
-    },    
-    {
-        mnemonic: "LTDR",
-        name: "Load AND Test(L)",
-        format: formats[2] //RR
-    },
-    {
-        mnemonic: "SLR",
-        name: "Subtract Logical Registers",
-        format: formats[2] //RR
-    },
-    {
-        mnemonic: "BCTR",
-        name: "Branch on Count Register",
-        format: formats[2] //RR
-    },
-    {
-        mnemonic: "CLR",
-        name: "Compare Logical Registers",
-        format: formats[2] //RR
-    },
-    {
-        mnemonic: "BASR",
-        name: "Branch and Save Register",
-        format: formats[2] //RR
-    },
-    {
-        mnemonic: "CLGR",
-        name: "Compare Logical",
-        format: formats[4] // RRE
-    },
 
 
 

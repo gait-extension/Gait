@@ -1,12 +1,12 @@
-import { getInstruction } from './suppportedInstructions';
-import {
+import { getInstruction } from './suppportedInstructions';  //Obtain the instructions that are supported.
+import {    //Import the objects from ParserInterfaces
     Instruction,
     InstructionSpec,
     CodeLine,
     Operand,
     OperandType
 } from '././ParserInterfaces';
-import IMachineState, { RegisterName } from './IMachineState';
+import IMachineState, { RegisterName } from './IMachineState'; //Import the registers and their names.
 
 export function csectParser(codeSegment: string[], machineState: IMachineState){
     let inError = 0;
@@ -72,7 +72,7 @@ export function csectParser(codeSegment: string[], machineState: IMachineState){
             errorLine = i+1;
             continue;
         }
-        let op1 = parseOperand(parsedGroups.op1, machineState, curUsing);
+        let op1 = parseOperand(parsedGroups.op1, machineState, curUsing); //Obtains the parsed operand 
         let op2 = parseOperand(parsedGroups.op2, machineState, curUsing);
 
         if (!op1) {
