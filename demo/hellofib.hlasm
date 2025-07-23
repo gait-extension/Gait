@@ -64,25 +64,112 @@ HELODEMO RMODE ANY
 *
 *                         
          USING DSA,R13           R13 will be used to map our DSA 
-MAIN     DS    0H    
+MAIN     DS    0H
+*
+* (RR Instructions) Multiply Register 
+         LHI   R0,10             // Load 10 into R0 (will be ignored)
+         LHI   R1,10       // Load multiplicand (10) into R1 (Rx+1)
+         LHI   R2,6              // Load multiplier (6) into R2  
+         MR    R0,R2       // Multiply R1 by R2; result in R0/R1 pair
+*                          
+* Subtract Register 
+         LHI   R2,10             //LOADS 10 INTO R2
+         LHI   R3,6              //LOADS 6 INTO R3
+         SR    R2,R3             //SUBTRACTS R3 FROM R2 (10 -6)
+         LHI   R2,10             // Loads 10 into R2
+         LHI   R3,6              // Loads 6 into R3
+         LR    R1,R2             // Copy R2 to R1 first
+         SR    R1,R3             // Now subtracts R3 from R1 (10 - 6)
+*                                // R1 now contains 4 (00000004 in hex)
+*
+* DIVIDE REGISTER 
+         LHI   R0,0              //HIGH HALF OF DIVIDEND(32-BIT)
+         DR    R0,R2             //10 / 5
+*
+* ADD REGISTER 
+         LHI   R2,15             //Load 15 into R2
+         LHI   R3,8              //Load 8 into R3
+         AR    R2,R3             //Add R3 to R2 logically
+         LHI   R2,15             // Load 15 into R2 (R2 = 0000000F)
+         LHI   R3,8              // Load 8 into R3 (R3 = 00000008)
+         LR    R4,R2             // Copy R2 to R4 first (R4 = 0000000F)
+         AR    R4,R3             // Add R3 to R4 (R4=00000017/23 deci)
+* 
+*BASR TEST
+         LA    R2,6              //Load 2 into R2 for test
+         LHI   R2,0              //Clear R2
+         BASR  R14,R2            //Save return address
+         LHI   R1,2              //Dummy work
+         BR    R14               //Return
+*
+* Branch on condition
+         LHI   R1,5              //LOAD 5 INTO R1
+        AHI   R1,10              //SUBROUTINE LOGIC
+        BR    R14                //RETURN
+*
+*CLGR TEST (32-BIT)
+         LHI   R1,5              //Load 5 into R1
+         LHI   R2,5              //Load 5 into R2
+         CR    R1,R2             //32-bit signed compare
+*
+*LPR TEST 
+         LHI   R2,-25            // Load signed -25 into R2
+         LHI   R4,-7             // Load signed -7 into R4
+         LPR   R3,R2             // R3 = absolute value of R2 (25)
+         LPR   R5,R4             // R5 = absolute value of R4 (7)
+*
+*SPM TEST
+        LHI   0,6                //R0=00000006 
+* Set CC=1 (for comparison)
+        LHI   1,-1               //R1=FFFFFFFF 
+        LTR   1,1                //Sets CC=1 (negative)
+* Step 3: Apply SPM 
+        SPM   0                  //Sets CC=2 (from R0 bits 0-1) 
+*
+*BALR TEST 
+        USING *,R15              //Establish base register
+* Setup
+        LA    R2,CONTINUE        //Load full address of CONTINUE
+        XR    R14,R14            //Clear R14      
+* Test
+        BALR  R14,R2             //Branch CONTINUE,savereturnaddrinR14
+        
+* Should NOT execute if BALR works
+ABEND1  ABEND 1                  //Labeled for reference
+CONTINUE DS    0H
+* Verification
+        LA    R1,ABEND1          //Get address of ABEND instruction
+        CR    R14,R1             //Compare R14 (return addr)w ABEND1
+        BNE   FAIL
+        WTO   'BALR TEST PASSED'
+        BR    R14            //Return to ABEND1 (demonstrates linkage)
+FAIL    ABEND 2
+*
+* TM TEST UNDER MASK
+         LHI   R2,X'B4'          //Load B4 (10110100) into R2
+         TM    0(R2),X'F0'       //Test high nibble (11110000 mask)
+         BC    8,ALLONES         //Branch if all tested bits are 1
+         BC    4,MIXED           //Branch if mixed (some 0, some 1)
+         BC    1,ALLZEROS        //Branch if all tested bits are 0
+*
 * Arithmetic With Labels
-         LA    R4,2        //INITALIZE REG 4 WITH NUMERIC VALUE 2
+         LA    R4,2            //INITALIZE REG 4 WITH NUMERIC VALUE 2
 *
-         LA    R3,2        //LOAD NUMERIC VALUE 2 INTO REG 3
+         LA    R3,2              //LOAD NUMERIC VALUE 2 INTO REG 3
          ST    R3,TEST_RX1 //STORE NUMERIC VALUE 2 INTO LABEL TEST_RX1
-         A     R4,TEST_RX1 //NUMERIC VALUE 2 IS ADDED INTO REG 4
+         A     R4,TEST_RX1       //NUMERIC VALUE 2 IS ADDED INTO REG 4
 *
-         LA    R5,1        //LOAD REGISTER 5 WITH NUMERIC VAL 1
+         LA    R5,1              //LOAD REGISTER 5 WITH NUMERIC VAL 1
          ST    R5,TEST_RX2 //STORE NUMERIC VALUE 1 INTO LABEL TEST_RX2
-         S     R4,TEST_RX2 //SUBTRACT VALUE 1 FROM REGISTER 4
+         S     R4,TEST_RX2       //SUBTRACT VALUE 1 FROM REGISTER 4
 *
-         LA    R6,2        //LOAD REGISTER 6 WITH 2
-         ST    R6,TEST_RX3 //STORE NUMERIC VALUE 2
-         M     R4,TEST_RX3 //MULTIPLY BY 2
+         LA    R6,2              //LOAD REGISTER 6 WITH 2
+         ST    R6,TEST_RX3       //STORE NUMERIC VALUE 2
+         M     R4,TEST_RX3       //MULTIPLY BY 2
 *
-         LA    R7,4        //LOAD REGISTER 7 WITH 4
-         ST    R7,TEST_RX4 //STORE NUMERIC VALUE 4
-         D     R4,TEST_RX4 //DIVIDE BY NUMERIC VALUE 4 WITHIN LABEL
+         LA    R7,4              //LOAD REGISTER 7 WITH 4
+         ST    R7,TEST_RX4       //STORE NUMERIC VALUE 4
+         D     R4,TEST_RX4    //DIVIDE BY NUMERIC VALUE 4 WITHIN LABEL
 *
 * Write Hello world                                                 
          MVC   DSA_WTOTEXT,=C'Hello World!'                            
@@ -103,17 +190,6 @@ MAIN     DS    0H
          SR    R4,R4
          SR    R6,R6
          SR    R7,R7
-*
-* (RX Instructions) Arithmetic Utilizing Labels within DSECT
-*        
-         LA    TEST_RX2,4  //LABEL TEST_RX2 CONTAINS NUMERIC VALUE 4
-         M     R4,TEST_RX2 //REGISTER 4 CONTAINS NUMERIC VALUE 8
-         LA    TEST_RX3,2  //LABEL TEST_RX3 CONTAINS NUMERIC VALUE 2
-         S     R4,TEST_RX3 //REGISTER 4 CONTAINS NUMERIC VALUE 6
-         LA    TEST_RX4,4  //LABEL TEST_RX4 CONTAINS NUMERIC VALUE 4
-         D     R4,TEST_RX4 //REGISTER 4 CONTAINS REMAINDER (2)
-*                            REGISTER 5 CONTAINS QUOTIENT (1)
-*
 *
 * Do Fibonacci sequence                                             
          LA    R4,10           Compute 10 Fibonacci numbers         

@@ -181,7 +181,7 @@ export const supportedInstructions: InstructionSpec[] = [
     },
     {
         mnemonic: "CR",
-        name: "Compare(32)",
+        name: "Compare Registers(32)",
         format: formats[2] //RR
     },
     {
@@ -228,5 +228,145 @@ export const supportedInstructions: InstructionSpec[] = [
         mnemonic: "DS",
         name: "Data Section??",
         format: formats[11] //Dummy
-    }
+    },
+    {
+        mnemonic: "MR",
+        name: "Multiply Register(64<-32)",
+        format: formats[2] //RR
+    },
+    {
+        mnemonic: "SR",
+        name: "Subtract Register(32)",
+        format: formats[2] //RR
+    },
+    {
+        mnemonic: "BC",
+        name: "Branch on Condition",
+        format: formats[2] //RX
+    },
+    {
+        mnemonic: "AR",
+        name: "Add Register(32)",
+        format: formats[0] //RR
+    },
+    {
+        mnemonic: "OR",
+        name: "Or Registers",
+        format: formats[2] //RR
+    },
+    {
+        mnemonic: "BAL",
+        name: "Branch and Link",
+        format: formats[0] //RX-a
+    },   
+    {
+        mnemonic: "CLC",
+        name: "Compare Logical(character)",
+        format: formats[4] //SS-a
+    }, 
+    {
+        mnemonic: "BCR",
+        name: "Branch on Condition Register",
+        format: formats[2] //RR
+    },
+    {
+        mnemonic: "SPM",
+        name: "Set Program Mask",
+        format: formats[2] //RR
+    },
+    {
+        mnemonic: "IC",
+        name: "Insert Character",
+        format: formats[0] //RX-a
+    },    
+    {
+        mnemonic: "LTDR",
+        name: "Load AND Test(L)",
+        format: formats[2] //RR
+    },
+    {
+        mnemonic: "SLR",
+        name: "Subtract Logical Registers",
+        format: formats[2] //RR
+    },
+    {
+        mnemonic: "BCTR",
+        name: "Branch on Count Register",
+        format: formats[2] //RR
+    },
+    {
+        mnemonic: "CLR",
+        name: "Compare Logical Registers",
+        format: formats[2] //RR
+    },
+    {
+        mnemonic: "BASR",
+        name: "Branch and Save Register",
+        format: formats[2] //RR
+    },
+    {
+        mnemonic: "CLGR",
+        name: "Compare Logical",
+        format: formats[4] // RRE
+    },
+
+
+
+
+//Not supported in Architecture
+    {
+        mnemonic: "LPDR",
+        name: "Load Positive(L)",
+        format: formats[2] //RR
+    },
+    {
+        mnemonic: "LCDR",
+        name: "Load Complement(L)",
+        format: formats[2] //RR
+    },
+    {
+        mnemonic: "LPER",
+        name: "Load Positive(S)",
+        format: formats[2] //RR
+    },
+    {
+        mnemonic: "LNR",
+        name: "Load Negative",
+        format: formats[2] //RR
+    },
+    {
+        mnemonic: "LPR",
+        name: "Load Positive",
+        format: formats[2] //RR
+    },
+
+
+
+
+
+
+
+// Pseudo code below
+/*
+    {
+        mnemonic: "BALR",
+        name: "Branch and Link Register",
+        format: formats[0] //RR
+    },
+    {
+        mnemonic: "TM",
+        name: "Test under Mask",
+        format: formats[3] //Storage Immediate
+    },
+    {
+        mnemonic: "OI",
+        name: "Or Immidiate",
+        format: formats[3] //Storage Immediate
+    },
+    {
+        mnemonic: "CLI",
+        name: "Compare Logical Immediate",
+        format: formats[3] //Storage Immediate
+    },
+*/
 ];
