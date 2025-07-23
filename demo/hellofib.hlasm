@@ -83,8 +83,14 @@ MAIN     DS    0H
 *                                // R1 now contains 4 (00000004 in hex)
 *
 * DIVIDE REGISTER 
-         LHI   R0,0              //HIGH HALF OF DIVIDEND(32-BIT)
-         DR    R0,R2             //10 / 5
+         LHI   R2,5               //Divisor = 5
+         LHI   R1,10              //Dividend = 10 (low half)
+         LHI   R0,0               //High half of dividend = 0 (since it's only 32-bit)
+         XR    R3,R3              //Clear R3 (optional: to hold result if needed)
+         XR    R4,R4              //Clear R4 (optional: for remainder)
+         DR    R0,R2              //Divide R0:R1 (64-bit) by R2 (32-bit)
+                                  //Quotient is in R0
+                                  //Remainder is in R1
 *
 * ADD REGISTER 
          LHI   R2,15             //Load 15 into R2
