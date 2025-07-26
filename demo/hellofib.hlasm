@@ -66,6 +66,38 @@ HELODEMO RMODE ANY
          USING DSA,R13           R13 will be used to map our DSA 
 MAIN     DS    0H
 *
+
+* Arithmetic With Labels
+         LA    R4,2            //INITALIZE REG 4 WITH NUMERIC VALUE 2
+*
+         LA    R3,2              //LOAD NUMERIC VALUE 2 INTO REG 3
+         ST    R3,TEST_RX1 //STORE NUMERIC VALUE 2 INTO LABEL TEST_RX1
+         A     R4,TEST_RX1       //NUMERIC VALUE 2 IS ADDED INTO REG 4
+*
+         LA    R5,1              //LOAD REGISTER 5 WITH NUMERIC VAL 1
+         ST    R5,TEST_RX2 //STORE NUMERIC VALUE 1 INTO LABEL TEST_RX2
+         S     R4,TEST_RX2       //SUBTRACT VALUE 1 FROM REGISTER 4
+*
+         LA    R6,2        //LOAD REGISTER 6 WITH 2
+         ST    R6,TEST_RX3 //STORE NUMERIC VALUE 2 INTO TEST_RX3
+         M     R4,TEST_RX3 //MULTIPLY BY 2
+*
+         LA    R7,4        //LOAD REGISTER 7 WITH 4
+         ST    R7,TEST_RX4 //STORE NUMERIC VALUE 4 INTO TEST_RX4
+         D     R4,TEST_RX4 //DIVIDE BY NUMERIC VALUE 4 WITHIN LABEL
+*                            (R4 = 2 (REMAINDER) AND R5 = 1 (QUOTIENT))
+* CLEAR REGISTERS 3,4,5,6,7
+*
+         SR    R3,R3
+         SR    R4,R4
+         SR    R5,R5
+         SR    R6,R6
+         SR    R7,R7
+*
+* ALLOCATE VALUES WITHIN STORAGE
+*
+         L     R3,TEST_RX1
+*
 * (RR Instructions) Multiply Register 
          LHI   R0,10             // Load 10 into R0 (will be ignored)
          LHI   R1,10       // Load multiplicand (10) into R1 (Rx+1)
@@ -80,17 +112,22 @@ MAIN     DS    0H
          LHI   R3,6              // Loads 6 into R3
          LR    R1,R2             // Copy R2 to R1 first
          SR    R1,R3             // Now subtracts R3 from R1 (10 - 6)
-*                                // R1 now contains 4 (00000004 in hex)
+*                                   R1 now contains 4 (00000004 in hex)
 *
 * DIVIDE REGISTER 
          LHI   R2,5               //Divisor = 5
          LHI   R1,10              //Dividend = 10 (low half)
-         LHI   R0,0               //High half of dividend = 0 (since it's only 32-bit)
-         XR    R3,R3              //Clear R3 (optional: to hold result if needed)
+         LHI   R0,0               //High half of dividend 
+*                                   = 0 (since it's only 32-bit)
+*
+         XR    R3,R3              //Clear R3 
+*                                 (optional: to hold result if needed)
+*
          XR    R4,R4              //Clear R4 (optional: for remainder)
-         DR    R0,R2              //Divide R0:R1 (64-bit) by R2 (32-bit)
-                                  //Quotient is in R0
-                                  //Remainder is in R1
+         DR    R0,R2              //Divide R0:R1 (64-bit) 
+*                                   by R2 (32-bit)
+*                                  Quotient is in R0
+*                                  Remainder is in R1
 *
 * ADD REGISTER 
          LHI   R2,15             //Load 15 into R2
@@ -110,8 +147,8 @@ MAIN     DS    0H
 *
 * Branch on condition
          LHI   R1,5              //LOAD 5 INTO R1
-        AHI   R1,10              //SUBROUTINE LOGIC
-        BR    R14                //RETURN
+         AHI   R1,10              //SUBROUTINE LOGIC
+         BR    R14                //RETURN
 *
 *CLGR TEST (32-BIT)
          LHI   R1,5              //Load 5 into R1
@@ -176,7 +213,7 @@ FAIL    ABEND 2
          LA    R7,4        //LOAD REGISTER 7 WITH 4
          ST    R7,TEST_RX4 //STORE NUMERIC VALUE 4 INTO TEST_RX4
          D     R4,TEST_RX4 //DIVIDE BY NUMERIC VALUE 4 WITHIN LABEL
-*                            QUOTIENT 
+*                            (R4 = 2 (REMAINDER) AND R5 = 1 (QUOTIENT)) 
 * CLEAR REGISTERS 3,4,5,6,7
 *
          SR    R3,R3
@@ -187,7 +224,7 @@ FAIL    ABEND 2
 *
 * ALLOCATE VALUES WITHIN STORAGE
 *
-         LA    R3,TEST_RX1
+         L     R3,TEST_RX1
 *
 * Test RRE instruction Types
 *
@@ -202,7 +239,6 @@ FAIL    ABEND 2
 *
          NGR   R4,R5       //statusBits(CC) should BE 1 R4 & R5 != NULL 
 *                            BOTH VALUES EXIST
-
          OGR   R4,R5       //statusBits(CC) should BE 1 R4 & R5 != NULL
 *                            BOTH VALUES EXIST
 

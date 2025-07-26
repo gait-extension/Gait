@@ -868,20 +868,125 @@ export function execute(machine:IMachineState): boolean {
       AND 0 1
         0 0 0
         1 0 1
-    
+
+       2 0010
+       3 0011
+       0010 => 2 => initlize op[0] with 2
+
     */
+
+
+      //Value within registers are translated into binary representation.
+      //Binary representations are compared by bits
+      //Based on logical operation, bits are manipulated
+
+      let binaryMap = new Map();
+
+      binaryMap.set(0, '0000'),
+      binaryMap.set(1, '0001'),
+      binaryMap.set(2, '0010'),
+      binaryMap.set(3, '0011'),
+      binaryMap.set(4, '0100'),
+      binaryMap.set(5, '0101'),
+      binaryMap.set(6, '0110'),
+      binaryMap.set(7, '0111'),
+      binaryMap.set(8, '1000'),
+      binaryMap.set(9, '1001'),
+      binaryMap.set(10,'1010'),
+      binaryMap.set(11,'1011'),
+      binaryMap.set(12,'1100'),
+      binaryMap.set(13,'1101'),
+      binaryMap.set(14,'1110'),
+      binaryMap.set(15,'1111');
+
+      let numMap = new Map();
+
+      numMap.set('0000', 0),
+      numMap.set('0001', 1),
+      numMap.set('0010', 2),
+      numMap.set('0011', 3),
+      numMap.set('0100', 4),
+      numMap.set('0101', 5),
+      numMap.set('0110', 6),
+      numMap.set('0111', 7),
+      numMap.set('1000', 8),
+      numMap.set('1001', 9),
+      numMap.set('1010', 10),
+      numMap.set('1011', 11),
+      numMap.set('1100', 12),
+      numMap.set('1101', 13),
+      numMap.set('1110', 14),
+      numMap.set('1111', 15);
+
+
       let registerval1 = machine.registers[op[0].baseReg];
       let registerval2 = machine.registers[op[1].baseReg];
       
+      let binaryval1, binaryval2;
 
-      //If values exists between both registers
-      if(registerval1 !== null && registerval2 !== null){      
+      if(binaryMap.has(registerval1)){
+        binaryval1 = binaryMap.get(registerval1);
+      }
+
+      if(binaryMap.has(registerval2)){
+        binaryval2 = binaryMap.get(registerval2);
+      }
+
+      let getBits = [];    
+ 
+      let binaryArray: string[][] = [
+        [binaryval1[0], binaryval2[0]],
+        [binaryval1[1], binaryval2[1]],
+        [binaryval1[2], binaryval2[2]],
+        [binaryval1[3], binaryval2[3]],
+      ];
+
+
+      for(let it = 0; it < binaryArray.length; it++){
+        for(let jt = 0; jt < binaryArray[it].length - 1; jt++ ){
+      
+          if(binaryArray[it][jt] === '0' && binaryArray[it][jt + 1] === '0'){
+            getBits.push(0);
+          }else if(binaryArray[it][jt] === '1' && binaryArray[it][jt + 1] === '1'){
+            getBits.push(1);
+          }else if(binaryArray[it][jt] === '0' && binaryArray[it][jt + 1] === '1'){
+            getBits.push(0);
+          }else if(binaryArray[it][jt] === '1' && binaryArray[it][jt + 1] === '0'){
+            getBits.push(0);
+          }else{
+            continue;
+          }
+        }
+      }
+        
+      console.log(registerval1, binaryval1, "Binary Representation of op[0]");
+
+      console.log(registerval2, binaryval2, "Binary Representation of op[1]");
+
+      console.log(getBits.join(''), "=> Binary Representation after Logical Operation");
+
+      let BinaryVal = getBits.join('');
+
+      let numVal;
+
+      if(numMap.has(BinaryVal)){
+        numVal = numMap.get(BinaryVal);
+      }
+
+      console.log(numVal, "Binary to Numeric Representation");
+
+      machine.registers[op[0].baseReg] = numVal;
+
+
+      //If value isn't zero
+      if(numVal !== 0){      
         machine.statusBits = 1;
-       }else{
+      }else{ //If the value is zero
         machine.statusBits = 0;
-       }
+      }
+ 
 
-       console.log(machine.statusBits, "NGR");
+      console.log(machine.statusBits, "NGR");
 
     machine.psw++;
   } else if(machine.parsedCode[machine.psw].codeLine.operation === "OGR"){
@@ -895,31 +1000,116 @@ export function execute(machine:IMachineState): boolean {
        0 0 1
        1 1 1
 
+       2 0010
+       3 0011
+         0011 => 3 op[0] is initialize with 3
+
     */
+
+    let binaryMap = new Map();
+
+      binaryMap.set(0, '0000'),
+      binaryMap.set(1, '0001'),
+      binaryMap.set(2, '0010'),
+      binaryMap.set(3, '0011'),
+      binaryMap.set(4, '0100'),
+      binaryMap.set(5, '0101'),
+      binaryMap.set(6, '0110'),
+      binaryMap.set(7, '0111'),
+      binaryMap.set(8, '1000'),
+      binaryMap.set(9, '1001'),
+      binaryMap.set(10,'1010'),
+      binaryMap.set(11,'1011'),
+      binaryMap.set(12,'1100'),
+      binaryMap.set(13,'1101'),
+      binaryMap.set(14,'1110'),
+      binaryMap.set(15,'1111');
+
+    let numMap = new Map();
+
+      numMap.set('0000', 0),
+      numMap.set('0001', 1),
+      numMap.set('0010', 2),
+      numMap.set('0011', 3),
+      numMap.set('0100', 4),
+      numMap.set('0101', 5),
+      numMap.set('0110', 6),
+      numMap.set('0111', 7),
+      numMap.set('1000', 8),
+      numMap.set('1001', 9),
+      numMap.set('1010', 10),
+      numMap.set('1011', 11),
+      numMap.set('1100', 12),
+      numMap.set('1101', 13),
+      numMap.set('1110', 14),
+      numMap.set('1111', 15);
 
     let registerval1 = machine.registers[op[0].baseReg];
     let registerval2 = machine.registers[op[1].baseReg];
 
-    //If a value in registerval1 exists, then condition code
-    //equals one.
-    if(registerval1 !== null && registerval2 === null){
-      machine.statusBits = 1;
+    let binaryval1, binaryval2;
 
-     //If a value in registerval2 exists, then condition code
-     //equals one.
-    }else if(registerval1 === null && registerval2 !== null){
-      machine.statusBits = 1;
+      if(binaryMap.has(registerval1)){
+        binaryval1 = binaryMap.get(registerval1);
+      }
 
-      //If both values in registerval1 and registerval2 exists,
-      //then the condition code equals one.
-    }else if(registerval1 !== null && registerval2 !== null){ 
-      machine.statusBits = 1;
+      if(binaryMap.has(registerval2)){
+        binaryval2 = binaryMap.get(registerval2);
+      }
+      
+      let getBits = [];    
+ 
+      let binaryArray: string[][] = [
+        [binaryval1[0], binaryval2[0]],
+        [binaryval1[1], binaryval2[1]],
+        [binaryval1[2], binaryval2[2]],
+        [binaryval1[3], binaryval2[3]],
+      ];
 
-      //If values exist in neither registerval1 and registerval2,
-      //then the condition code equals zero.
-    }else{
-      machine.statusBits = 0;
-    }
+
+      for(let it = 0; it < binaryArray.length; it++){
+        for(let jt = 0; jt < binaryArray[it].length - 1; jt++ ){
+      
+          if(binaryArray[it][jt] === '0' && binaryArray[it][jt + 1] === '0'){
+            getBits.push(0);
+          }else if(binaryArray[it][jt] === '1' && binaryArray[it][jt + 1] === '1'){
+            getBits.push(1);
+          }else if(binaryArray[it][jt] === '0' && binaryArray[it][jt + 1] === '1'){
+            getBits.push(1);
+          }else if(binaryArray[it][jt] === '1' && binaryArray[it][jt + 1] === '0'){
+            getBits.push(1);
+          }else{
+            continue;
+          }
+          
+        }
+      }
+
+      console.log(registerval1, binaryval1, "Binary Representation of op[0]");
+
+      console.log(registerval2, binaryval2, "Binary Representation of op[1]");
+
+      console.log(getBits.join(''), "=> Binary Representation after Logical Operation");
+
+      let BinaryVal = getBits.join('');
+
+      let numVal;
+
+      if(numMap.has(BinaryVal)){
+        numVal = numMap.get(BinaryVal);
+      }
+
+      console.log(numVal, "Binary to Numeric Representation");
+
+      machine.registers[op[0].baseReg] = numVal;
+
+
+    //If value isn't zero
+      if(numVal !== 0){      
+        machine.statusBits = 1;
+      }else{ //If the value is zero
+        machine.statusBits = 0;
+      }
 
     console.log(machine.statusBits, "OGR");
 
@@ -928,7 +1118,7 @@ export function execute(machine:IMachineState): boolean {
   } else if(machine.parsedCode[machine.psw].codeLine.operation === "XGR"){
 
     /*
-    This performs the logical operation OR. The operations between pairs
+    This performs the logical operation XOR. The operations between pairs
     of bits produce a result depending only on the values of the two
     bits participating in the operation.
 
@@ -938,8 +1128,110 @@ export function execute(machine:IMachineState): boolean {
 
     */
 
+    let binaryMap = new Map();
+
+      binaryMap.set(0, '0000'),
+      binaryMap.set(1, '0001'),
+      binaryMap.set(2, '0010'),
+      binaryMap.set(3, '0011'),
+      binaryMap.set(4, '0100'),
+      binaryMap.set(5, '0101'),
+      binaryMap.set(6, '0110'),
+      binaryMap.set(7, '0111'),
+      binaryMap.set(8, '1000'),
+      binaryMap.set(9, '1001'),
+      binaryMap.set(10,'1010'),
+      binaryMap.set(11,'1011'),
+      binaryMap.set(12,'1100'),
+      binaryMap.set(13,'1101'),
+      binaryMap.set(14,'1110'),
+      binaryMap.set(15,'1111');
+
+    let numMap = new Map();
+
+      numMap.set('0000', 0),
+      numMap.set('0001', 1),
+      numMap.set('0010', 2),
+      numMap.set('0011', 3),
+      numMap.set('0100', 4),
+      numMap.set('0101', 5),
+      numMap.set('0110', 6),
+      numMap.set('0111', 7),
+      numMap.set('1000', 8),
+      numMap.set('1001', 9),
+      numMap.set('1010', 10),
+      numMap.set('1011', 11),
+      numMap.set('1100', 12),
+      numMap.set('1101', 13),
+      numMap.set('1110', 14),
+      numMap.set('1111', 15);
+
     let registerval1 = machine.registers[op[0].baseReg];
     let registerval2 = machine.registers[op[1].baseReg];
+
+    let binaryval1, binaryval2;
+
+      if(binaryMap.has(registerval1)){
+        binaryval1 = binaryMap.get(registerval1);
+      }
+
+      if(binaryMap.has(registerval2)){
+        binaryval2 = binaryMap.get(registerval2);
+      }
+      
+      let getBits = [];    
+ 
+      let binaryArray: string[][] = [
+        [binaryval1[0], binaryval2[0]],
+        [binaryval1[1], binaryval2[1]],
+        [binaryval1[2], binaryval2[2]],
+        [binaryval1[3], binaryval2[3]],
+      ];
+
+
+      for(let it = 0; it < binaryArray.length; it++){
+        for(let jt = 0; jt < binaryArray[it].length - 1; jt++ ){
+      
+          if(binaryArray[it][jt] === '0' && binaryArray[it][jt + 1] === '0'){
+            getBits.push(0);
+          }else if(binaryArray[it][jt] === '1' && binaryArray[it][jt + 1] === '1'){
+            getBits.push(0);
+          }else if(binaryArray[it][jt] === '0' && binaryArray[it][jt + 1] === '1'){
+            getBits.push(1);
+          }else if(binaryArray[it][jt] === '1' && binaryArray[it][jt + 1] === '0'){
+            getBits.push(1);
+          }else{
+            continue;
+          }
+          
+        }
+      }
+
+      console.log(registerval1, binaryval1, "Binary Representation of op[0]");
+
+      console.log(registerval2, binaryval2, "Binary Representation of op[1]");
+
+      console.log(getBits.join(''), "=> Binary Representation after Logical Operation");
+
+      let BinaryVal = getBits.join('');
+
+      let numVal;
+
+      if(numMap.has(BinaryVal)){
+        numVal = numMap.get(BinaryVal);
+      }
+
+      console.log(numVal, "Binary to Numeric Representation");
+
+      machine.registers[op[0].baseReg] = numVal;
+
+
+    //If value isn't zero
+      if(numVal !== 0){      
+        machine.statusBits = 1;
+      }else{ //If the value is zero
+        machine.statusBits = 0;
+      }
 
     if(registerval1 !== null && registerval2 === null){
       machine.statusBits = 1;
