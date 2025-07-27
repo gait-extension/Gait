@@ -237,13 +237,11 @@ FAIL    ABEND 2
 *
 * LOGICAL OPERATIONS
 *
-         NGR   R4,R5       //statusBits(CC) should BE 1 R4 & R5 != NULL 
-*                            BOTH VALUES EXIST
-         OGR   R4,R5       //statusBits(CC) should BE 1 R4 & R5 != NULL
-*                            BOTH VALUES EXIST
+         NGR   R4,R5       //statusBits(CC) => 1 R4 NOT ZERO
 
-         XGR   R4,R5       //statusBits(CC) should BE 0 SINCE 
-*                            BOTH VALUES EXIST
+         OGR   R4,R5       //statusBits(CC) => 1 R4 NOT ZERO
+
+         XGR   R4,R5       //statusBits(CC) => 0 R4 ZERO
 *
 * Test DC Declarations
          A     R8,TEST_DCB1

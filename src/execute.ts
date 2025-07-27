@@ -958,6 +958,8 @@ export function execute(machine:IMachineState): boolean {
           }
         }
       }
+
+      console.log("LOGICAL OPERAND AND");
         
       console.log(registerval1, binaryval1, "Binary Representation of op[0]");
 
@@ -1085,6 +1087,8 @@ export function execute(machine:IMachineState): boolean {
         }
       }
 
+      console.log("LOGICAL OPERAND OR");
+
       console.log(registerval1, binaryval1, "Binary Representation of op[0]");
 
       console.log(registerval2, binaryval2, "Binary Representation of op[1]");
@@ -1206,6 +1210,8 @@ export function execute(machine:IMachineState): boolean {
           
         }
       }
+
+      console.log("LOGICAL OPERAND XOR (EXCLUSIVE OR)");
 
       console.log(registerval1, binaryval1, "Binary Representation of op[0]");
 
