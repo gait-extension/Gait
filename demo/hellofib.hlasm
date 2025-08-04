@@ -226,7 +226,7 @@ FAIL    ABEND 2
 *
          L     R3,TEST_RX1
 *
-* Test RRE instruction Types
+* Test RRE instruction Types (Single Digits)
 *
          LA    R4,5        //LOAD REGISTER 4 WITH 5
          LA    R5,4        //LOAD REGISTER 5 WITH 4
@@ -235,7 +235,7 @@ FAIL    ABEND 2
          CGR   R4,R5       //statusBits(CC) SHOULD BE 2 R4 > R5
          LGR   R6,R4       //LOAD THE VALUE IN R4 INTO R6 (5)
 *
-* LOGICAL OPERATIONS
+* LOGICAL OPERATIONS (Single Digits)
 *
          NGR   R4,R5       //statusBits(CC) => 1 R4 NOT ZERO
 
@@ -243,6 +243,25 @@ FAIL    ABEND 2
 
          XGR   R4,R5       //statusBits(CC) => 0 R4 ZERO
 *
+*
+* Test RRE instruction Types (More than a single digit test area)
+*
+         LA    R4,10       //LOAD REGISTER 4 WITH 10
+         LA    R5,4        //LOAD REGISTER 5 WITH 4
+         AGR   R4,R5       //REGISTER 4 SHOULD CONTAIN 14
+         SGR   R4,R5       //REGISTER 4 SHOULD CONTAIN 4
+         CGR   R4,R5       //statusBits(CC) SHOULD BE 2 R4 > R5
+         LGR   R6,R4       //LOAD THE VALUE IN R4 INTO R6 (10)
+*
+* LOGICAL OPERATIONS (More than a single digit test area)
+*
+*         NGR   R4,R5       //statusBits(CC) => 1 R4 NOT ZERO
+
+         OGR   R4,R5       //statusBits(CC) => 1 R4 NOT ZERO
+
+         XGR   R4,R5       //statusBits(CC) => 0 R4 ZERO
+*
+
 * Test DC Declarations
          A     R8,TEST_DCB1
 * Write Hello world                                                 

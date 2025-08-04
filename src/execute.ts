@@ -1008,6 +1008,13 @@ export function execute(machine:IMachineState): boolean {
 
     */
 
+    /*
+    I'm attempting to figure out how I could represent base ten
+    numerical values into their binary representations without
+    having to create a huge map. Not every binary representation
+    is going to be four bits. 
+    */
+
     let binaryMap = new Map();
 
       binaryMap.set(0, '0000'),
@@ -1046,31 +1053,97 @@ export function execute(machine:IMachineState): boolean {
       numMap.set('1110', 14),
       numMap.set('1111', 15);
 
+
+
     let registerval1 = machine.registers[op[0].baseReg];
     let registerval2 = machine.registers[op[1].baseReg];
+    
+    console.log(registerval1, "op[0]");
 
-    let binaryval1, binaryval2;
+    console.log(registerval2, "op[1]");
 
-      if(binaryMap.has(registerval1)){
-        binaryval1 = binaryMap.get(registerval1);
-      }
+    //Splitting the binary values into a character
+    //array will eliminate the need to hardcode
+    //the initialization of the 2d array.
 
-      if(binaryMap.has(registerval2)){
-        binaryval2 = binaryMap.get(registerval2);
-      }
+    let binaryval1 , binaryval2;
+
+    if(binaryMap.has(registerval1)){
+      binaryval1 = binaryMap.get(registerval1);
+    }
+    
+
+    console.log("binaryval1 below");
+
+    //Attempting to split the binary values
+    //into sperate values.
+    let binArray1 = binaryval1.split("");
+
+    console.log(binaryval1);
+
+
+    if(binaryMap.has(registerval2)){
+      binaryval2 = binaryMap.get(registerval2);
+    } 
+    
+    console.log("binaryval2 below");
+
+    //Attempting to split the binary values into
+    //seperate values.
+    let binArray2 = binaryval2.split("");
+
+    console.log(binaryval2);
+/* 
+     for(let it = 0; it <= binArray1.length; it++){
+        for(let jt = 0; jt <= binArray2.length; jt++){
+
+
+        }
+     }
+    */
+
+    //Declare the 2d array that will be initilized
+    let binaryArray: number[][] = [];
+
+    //Trying to initilize the 2d array, but unfortunatly
+    //the instruction doesn't execute.
+    for(let it = 0; it <= binaryval1.length; it++){
+      binaryArray[it][0] = binaryval1[it];
+      console.log("binary array:", binaryArray); 
+    }
+
+    console.log("final binary array:", binaryArray); 
+    
+ /*   
+   // let getBits = [];
+
+   /*  let binaryArray: string[][] = ;
+
+    for(let it = 0; it <= binArray1.length; it++){
+
+      binaryArray[it][0] = it;
+    
+    } */
       
-      let getBits = [];    
- 
-      let binaryArray: string[][] = [
-        [binaryval1[0], binaryval2[0]],
-        [binaryval1[1], binaryval2[1]],
-        [binaryval1[2], binaryval2[2]],
-        [binaryval1[3], binaryval2[3]],
-      ];
+
+
+    //let binaryArray;
+/* 
+    let jt = 0, it = 0;
+
+    while(binaryval1 !== null){
+      while(binaryval2 !== null){  
+        binaryArray: string[][] = [
+          [binaryval1[it], binaryval2[jt]]
+        ];
+        it++;
+      }
+      jt++;
+    }
 
 
       for(let it = 0; it < binaryArray.length; it++){
-        for(let jt = 0; jt < binaryArray[it].length - 1; jt++ ){
+        for(let jt = 0; jt < binaryArray[it].length - 1; jt++){
       
           if(binaryArray[it][jt] === '0' && binaryArray[it][jt + 1] === '0'){
             getBits.push(0);
@@ -1086,6 +1159,8 @@ export function execute(machine:IMachineState): boolean {
           
         }
       }
+      
+      
 
       console.log("LOGICAL OPERAND OR");
 
@@ -1105,7 +1180,7 @@ export function execute(machine:IMachineState): boolean {
 
       console.log(numVal, "Binary to Numeric Representation");
 
-      machine.registers[op[0].baseReg] = numVal;
+      machine.registers[op[0].baseReg] = numVal; 
 
 
     //If value isn't zero
@@ -1114,6 +1189,8 @@ export function execute(machine:IMachineState): boolean {
       }else{ //If the value is zero
         machine.statusBits = 0;
       }
+    
+  */
 
     console.log(machine.statusBits, "OGR");
 
