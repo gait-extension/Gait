@@ -45,6 +45,10 @@ HELODEMO RMODE ANY
 *                         
          USING DSA,R13           R13 will be used to map our DSA 
 MAIN     DS    0H
+         MVC   DSA_WTOTEXT,=C"Test Text"
+         USING DSA,R9
+         USING DSB,R10
+         MVC   DSA_WTOTEXT2,=C"Test more text"
 *
 DSA         DSECT 0D                                                    
             DS    18F            18 fullwords for save area             
@@ -72,7 +76,7 @@ DSB         DSECT 0D
 *                                                                       
 DSA_WTOPARM DS    0H                                                    
 DSA_WTOLEN  DS    H                                                     
-DSA_WTOTEXT DS    CL80                                                  
+DSA_WTOTEXT2 DS    CL80                                                  
 DSA_NUMSTR  DS    CL12                                                  
 DSA_CONVRT  DS    CL12                                                  
 DSA_FIBCTR  DS    F              Fibonacci counter                      
