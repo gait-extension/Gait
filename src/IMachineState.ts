@@ -20,7 +20,7 @@ interface IMachineState {
     statusBits: number; //Status bits represents the condition code for an instruction.
     rawCode: string;
     memory: Memory;     //Allocates memory
-    dsectParsed: DSinterface[];     //Contains parsed data derived from DSECT i.e label, Defined Constant Values.
+    dsectParsed: DSinterface[][];     //Contains parsed data derived from DSECT i.e label, Defined Constant Values.
     parsedCode: Instruction[];      //Contains pasrsed instruction data from the CSECT
     wto: string;    
 };
