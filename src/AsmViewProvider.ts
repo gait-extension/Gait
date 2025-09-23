@@ -285,6 +285,61 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
                             this.machineState.DClist.push(DCobj);
                             
                         }else if(tokens[2].startsWith("C")){
+                            let DCobj: DCinterface = {
+                                Name: tokens[0] || '',
+                                DCtype: 'C',
+                                Value: tokens[2].slice(2, -1)
+                            };
+                            this.machineState.DClist.push(DCobj);
+                        }else if(tokens[2].startsWith("A")){
+                            let DCobj: DCinterface = {
+                                Name: tokens[0] || '',
+                                DCtype: 'A',
+                                Value: tokens[2].slice(2, -1)
+                            };
+                            this.machineState.DClist.push(DCobj);
+                        }else if(tokens[2].startsWith("B")){
+                            let DCobj: DCinterface = {
+                                Name: tokens[0] || '',
+                                DCtype: 'B',
+                                Value: tokens[2].slice(2, -1)
+                            };
+                            this.machineState.DClist.push(DCobj);
+                        }else if(tokens[2].startsWith("P")){
+                            let DCobj: DCinterface = {
+                                Name: tokens[0] || '',
+                                DCtype: 'P',
+                                Value: tokens[2].slice(2, -1)
+                            };
+                            this.machineState.DClist.push(DCobj);
+                        }else if(tokens[2].startsWith("E")){
+                            let DCobj: DCinterface = {
+                                Name: tokens[0] || '',
+                                DCtype: 'E',
+                                Value: tokens[2].slice(2, -1)
+                            };
+                            this.machineState.DClist.push(DCobj);
+                        }else if(tokens[2].startsWith("G")){
+                            let DCobj: DCinterface = {
+                                Name: tokens[0] || '',
+                                DCtype: 'G',
+                                Value: tokens[2].slice(2, -1)
+                            };
+                            this.machineState.DClist.push(DCobj);
+                        }else if(tokens[2].startsWith("X")){
+                            let DCobj: DCinterface = {
+                                Name: tokens[0] || '',
+                                DCtype: 'X',
+                                Value: tokens[2].slice(2, -1)
+                            };
+                            this.machineState.DClist.push(DCobj);
+                        }else if(tokens[2].startsWith("Z")){
+                            let DCobj: DCinterface = {
+                                Name: tokens[0] || '',
+                                DCtype: 'Z',
+                                Value: tokens[2].slice(2, -1)
+                            };
+                            this.machineState.DClist.push(DCobj);
                         }
                     }else{
                         let errormsg = "ERROR With DC Label";
