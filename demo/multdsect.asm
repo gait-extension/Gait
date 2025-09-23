@@ -83,8 +83,8 @@ TEST_RX1    DS    F
 TEST_RX2    DS    F
 TEST_RX3    DS    F
 TEST_RX4    DS    F
-TEST_DCB1   DC    F'4'
-TEST_DCB2   DC    F'8'                                                     
+TEST_DCB3   DC    F'4'
+TEST_DCB4   DC    F'8'                                                     
 DSA_LEN     EQU   *-DSB                                                 
 *                                                                       
          END   HELODEMO                                                 

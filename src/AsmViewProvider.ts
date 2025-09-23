@@ -230,10 +230,15 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
         let dsectPlaintext = get_entire_module();
         let dsectLines = dsectPlaintext.split("\n");
         let offsetCounter = 0;
+        
         //create variables for counting dsect and flag for in dsect
         let dsectcounter = 0;
         let indsect = false;
-        
+
+        //clear out arrays before interpreting dsect
+        this.machineState.DClist = [];
+        this.machineState.dsectParsed = [];
+
         // Loops through line by line
         for (let i = 0; i < dsectLines.length; i++) {
             
@@ -248,8 +253,6 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
                 let temptokens = dsectLines[i].match(/^(\S+)?\s+(\S+)\s+(\S+)/) || [];
                 let tokens = temptokens.splice(1);
 
-                console.log(tokens[1]);
-                console.log(i);
                 if(tokens[1] === "CSECT" && indsect === true){
                     indsect = false;
                     dsectcounter++;
@@ -257,7 +260,6 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
                     indsect = true;
                     this.machineState.dsectParsed.push([]);
                     dsectcounter++;
-                    console.log("SECOND DSECT FOUND ", this.machineState.dsectParsed);
                 }else if(tokens[1] === "DSECT" && indsect === false){
                     indsect = true;
                     this.machineState.dsectParsed.push([]);
@@ -266,22 +268,26 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
                 if(tokens[1] === "DC"){
 
                     //case for F
-                    if(tokens[2].startsWith("F")){
-                        let DCobj: DCinterface = {
-                            Name: tokens[0] || '',
-                            DCtype: 'F',
-                            Value: tokens[2].slice(2, -1)
-                        };
-                        this.machineState.DClist.push(DCobj);
-                        
-                    }else if(tokens[2].startsWith("C")){
+                    let duplicate = this.machineState.DClist.find(temp => tokens[0] === temp.Name);
+                    if(duplicate === undefined){
+                        if(tokens[2].startsWith("F")){
+                            let DCobj: DCinterface = {
+                                Name: tokens[0] || '',
+                                DCtype: 'F',
+                                Value: tokens[2].slice(2, -1)
+                            };
+                            this.machineState.DClist.push(DCobj);
+                            
+                        }else if(tokens[2].startsWith("C")){
+                        }
+                    }else{
+                        let errormsg = "ERROR With DC Label";
+                        this.displayError(new Error(errormsg, {cause: "Label: " + tokens[0] + " has already been used as a DC."}));
                     }
                     
                 }else if(indsect === true){
                     //handler for the offset counter for each DS/DC type
                     let parsedobj = dsect_parser(dsectLines[i], offsetCounter);
-                    console.log("dsectcounter num:", dsectcounter);
-                    console.log(parsedobj);
                     if(parsedobj.DStype === 'Unsupported'){
                         //do nothing
                     }else{
@@ -294,7 +300,8 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
             }
             
         }
-
+        console.log(this.machineState.dsectParsed);
+        console.log(this.machineState.DClist);
         console.log('Creating memory from DSECT...');
 
         //create memory and place into title offset
