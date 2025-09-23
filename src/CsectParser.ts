@@ -16,7 +16,7 @@ export function csectParser(preCode: string[], codeSegment: string[], machineSta
     let parsedCodeLines: Instruction[] = [];
     let curUsings: UsingEntry[] = [];
     let csectsFound: string[] = [];
-    let codeLineRegex = /^(?<label>\S+)?\s+(?<instr>\w+)\s+(?<op1>(?:R\d+|\d+\(\d+,R\d+\)|TEXT=\w+|\w+))(?:,(?<op2>(?:R\d+|\d+(?:\(R\d+\))|=?C['"][^'"]+['"]|=?X'[0-9A-F]+'|=?B'[01]+'|=?F'\d+'|\w+)))?/;
+    let codeLineRegex = /^(?<label>\S+)?\s+(?<instr>\w+)\s+(?<op1>(?:R\d+|\d+\(\d+,R\d+\)|TEXT=\w+|\w+|\*))(?:,(?<op2>(?:R\d+|\d+(?:\(R\d+\))|=?C['"][^'"]+['"]|=?X'[0-9A-F]+'|=?B'[01]+'|=?F'\d+'|\w+)))?/;
     for(let j = 0; j < preCode.length;j++){
         // Loop through code prior to selection to build USING list for highlighted code section
         let thisLine: string = preCode[j];
@@ -27,21 +27,28 @@ export function csectParser(preCode: string[], codeSegment: string[], machineSta
         let parsedStrs = thisLine.match(codeLineRegex);
         if(!parsedStrs){
             // Use other regex to see if it's CSECT
-            let csectRegex = /^(?<label>\S+)?\s+(?<instr>\w+)\s+/;
+            let csectRegex = /^(?<label>\S+)\s+(?<instr>\w+)\s+/;
             parsedStrs = thisLine.match(csectRegex);
             if(!parsedStrs){
                 // Line failed or is blank, skip and continue
                 continue;
             }
+            let parsedGroups = parsedStrs.groups;
+            if(!parsedGroups){
+                // Didn't match the Regex groups, continue
+                continue;
+            }
+            if(parsedGroups.instr === 'CSECT'){
+                csectsFound.push(parsedGroups.label);
+            }
+            continue;
         }
         let parsedGroups = parsedStrs.groups;
         if(!parsedGroups){
             // Didn't match the Regex groups, continue
             continue;
         }
-        if(parsedGroups.instr === 'CSECT'){
-            csectsFound.push(parsedGroups.label);
-        } else if(parsedGroups.instr === 'USING'){
+        if(parsedGroups.instr === 'USING'){
             // Add this USING to the USING list
             let rc = addUsing(curUsings, parsedGroups.op1, parsedGroups.op2 as RegisterName, csectsFound);
             if(rc === 1){
@@ -50,7 +57,10 @@ export function csectParser(preCode: string[], codeSegment: string[], machineSta
             }
             // Should this loadDSECTOffset be removed in future, and require a user to do the LA for it, or do we already do that???
             rc = loadDSECTOffset(parsedGroups.op1, parsedGroups.op2 as RegisterName, machineState);
-            if (rc === -1){
+            if(rc === 1){
+                // Store current line in register
+                machineState.registers[parsedGroups.op2 as RegisterName] = j;
+            } else if (rc === -1){
                 inError = 1;
                 errorLine = j+1;
                 showError(new Error(`Line ${errorLine}: No Parsed DSECT ${parsedGroups.op1} found`));
@@ -223,7 +233,7 @@ function parseOperand(operand: string, machine: IMachineState, curUsings: UsingE
 
     if (operand1.groups?.constStr) {
         info.baseReg = 'R0' as RegisterName;
-        info.constStr = operand1.groups?.constVal; 
+        info.constStr = operand1.groups?.constStr; 
     } else if (operand1.groups?.constNum){
         info.baseReg = 'R0' as RegisterName;
         if(operand1.groups?.prefix === "B"){
@@ -345,9 +355,12 @@ function findUsing(usingList: UsingEntry[], dsectField: string, machine: IMachin
  * @param dsectName : DSECT name we're looking for the address of
  * @param register  : Register for offset to be put into (From USING statement)
  * @param machine   : Machine state 
- * @returns         : Zero if DSECT is found, -1 if not found
+ * @returns         : Zero if DSECT is found, -1 if not found, 1 for "Load current line"
  */
 function loadDSECTOffset(dsectName: string, register: RegisterName, machine: IMachineState){
+    if(dsectName === "*"){
+        return 1;
+    }
     let dsectEntry = undefined;
     let dsectEntryFound = 0;
     for(let i = 0; i < machine.dsectParsed.length; i++){

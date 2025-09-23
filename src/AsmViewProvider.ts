@@ -103,6 +103,7 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
                         this.machineState.registers.R4 = 0;
                         this.machineState.registers.R5 = 0;
                         this.machineState.registers.R6 = 0;
+                        this.machineState.registers.R7 = 0;
                         this.machineState.registers.R8 = 0;
                         this.machineState.registers.R9 = 0;
                         this.machineState.registers.R10 = 0;
@@ -182,7 +183,7 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
                 this.displayError(e as Error);
                 ranInstruction = false;
             }
-
+            
             if (this.machineState.wto.length !== wtoLen) {
                 this._view?.webview.postMessage({type: 'vm-new-wto', wto: this.machineState.wto});
             }

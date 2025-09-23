@@ -34,12 +34,12 @@ function decodeNumber(value: number, bits: number) {
 
 
 export function execute(machine: IMachineState): boolean {
-    let op = machine.parsedCode[machine.psw].operands;
-    let instr = machine.parsedCode[machine.psw].codeLine.operation;
-
     if (machine.psw === machine.parsedCode.length) {
         return false;
     }
+    let op = machine.parsedCode[machine.psw].operands;
+    let instr = machine.parsedCode[machine.psw].codeLine.operation;
+
 
 
     if (instr === "MVC") {
