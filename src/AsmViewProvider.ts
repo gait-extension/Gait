@@ -306,7 +306,12 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
         console.log('Creating memory from DSECT...');
 
         //create memory and place into title offset
-        this.machineState.dsectParsed[dsectcounter][0].offset = this.machineState.memory.allocateMemory(offsetCounter);
+        //this.machineState.dsectParsed.length;
+        let i = 0;
+        while(i <= dsectcounter){
+            this.machineState.dsectParsed[i][0].offset = this.machineState.memory.allocateMemory(offsetCounter);
+            i++;
+        }
 
 
         if (this._view) {
