@@ -151,8 +151,13 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
     public interpret_code() {
         this.interpret_dsect();
         let codePlaintext = highlighted_section();
+        let preCodePlaintext = get_up_to_highlighted_code();
         this.machineState.rawCode = codePlaintext;
-        csectParser(codePlaintext.split("\n"), this.machineState);
+        try{
+            csectParser(preCodePlaintext.split("\n"), codePlaintext.split("\n"), this.machineState);
+        } catch (e) {
+            this.displayError(e as Error);
+        }
         console.log(this.machineState);
         this._view?.webview.postMessage({ type: 'vm-run-update', machineState: this.machineState});
         console.log(codePlaintext);
@@ -336,6 +341,20 @@ function get_entire_module() {
     const module_text = editor.document.getText();
     return module_text;
 }
+
+// gets code before and through section user highlights
+function get_up_to_highlighted_code(){
+    const editor = vscode.window.activeTextEditor;
+    if (!editor) return '';
+    const selection = editor.selection;
+    if(selection && !selection.isEmpty) {
+        const selectionRange = new vscode.Range(0, 0, selection.start.line - 1, 72);
+        const upToHighlight = editor.document.getText(selectionRange);
+        return upToHighlight;
+    }
+    return '';
+}
+
 //gets section of code that user highlights and returns it as string
 function highlighted_section() {
     const editor = vscode.window.activeTextEditor;

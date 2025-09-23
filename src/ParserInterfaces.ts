@@ -169,3 +169,11 @@ export interface DCinterface {
     //types include C, B, F,,  X, A, P(decimal)
     Value: string;
 }
+
+/**
+ * USING array entry type for CSECT parsing 
+ */
+export interface UsingEntry {
+    dsectName: string;        //DSECT name to look at 
+    usingReg: RegisterName;   //Register DSECT is USING
+}
