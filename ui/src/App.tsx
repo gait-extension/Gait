@@ -120,7 +120,14 @@ function FieldView() {
                         <th>Type</th>
                         <th>Value</th>
                     </tr>
-                    {machine.dsectParsed.slice(1).map((field) => <DsectField base={machine.dsectParsed[0].offset} field={field} mem={newMem}/>)}
+                    
+                    {machine.dsectParsed.map(
+                        (dsect) => 
+                            dsect.slice(1).map( 
+                                (field) => <DsectField base={dsect[0].offset} field={field} mem={newMem}/>
+                            )
+                        ).flat()
+                    }
                 </tbody>
             </table>
         </div>

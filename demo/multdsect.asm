@@ -74,7 +74,7 @@ DSA_LEN     EQU   *-DSA
 DSB         DSECT 0D                                                    
             DS    18F            18 fullwords for save area             
 *                                                                       
-DSA_WTOPARM DS    0H                                                    
+DSA_FIRST   DS    0H                                                    
 DSA_WTOLEN  DS    H                                                     
 DSA_WTOTEXT2 DS    CL80                                                  
 DSA_NUMSTR  DS    CL12                                                  
