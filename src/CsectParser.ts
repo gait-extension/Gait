@@ -42,7 +42,6 @@ export function csectParser(preCode: string[], codeSegment: string[], machineSta
         if(parsedGroups.instr === 'CSECT'){
             csectsFound.push(parsedGroups.label);
         } else if(parsedGroups.instr === 'USING'){
-            console.log(`CSECTs: ${csectsFound}`);
             // Add this USING to the USING list
             let rc = addUsing(curUsings, parsedGroups.op1, parsedGroups.op2 as RegisterName, csectsFound);
             if(rc === 1){
@@ -82,7 +81,6 @@ export function csectParser(preCode: string[], codeSegment: string[], machineSta
             console.log("BROKE ON GROUPS", thisLine, parsedStrs);
             return;
         }
-
         if(parsedGroups.instr === 'CSECT'){
             csectsFound.push(parsedGroups.op1);
             continue;
@@ -92,7 +90,6 @@ export function csectParser(preCode: string[], codeSegment: string[], machineSta
                 //It is a CSECT name, continue
                 continue;
             }
-            // Should this loadDSECTOffset be removed in future, and require a user to do the LA for it, or do we already do that???
             rc = loadDSECTOffset(parsedGroups.op1, parsedGroups.op2 as RegisterName, machineState);
             if (rc === -1){
                 inError = 1;
@@ -135,14 +132,14 @@ export function csectParser(preCode: string[], codeSegment: string[], machineSta
         let op2 = parseOperand(parsedGroups.op2, machineState, curUsings);
 
         if (!op1) {
-            console.log('BAD OPERANDS: ', parsedGroups);
+            showError(new Error(`BAD OPERAND 1: ${parsedGroups.op1}`));
             continue;
         }
         let codeOperands: Operand[];
         let operandString: string = "";
         if(thisInstruction.format.operandTypes.length > 1){
             if(!op2){
-                console.log('BAD OPERANDS: ', parsedGroups);
+                showError(new Error(`BAD OPERAND 2: ${parsedGroups.op2}`));
                 continue;
             }
             codeOperands = [
@@ -174,7 +171,7 @@ export function csectParser(preCode: string[], codeSegment: string[], machineSta
     }
     if(inError === 1){
         //TODO: Rework to get better error message output
-        console.error("Errors found in code. Exiting...");
+        showError(new Error("Errors found in code. Exiting..."));
     }
     machineState.parsedCode = parsedCodeLines;
     return;
@@ -186,7 +183,7 @@ function parseOperand(operand: string, machine: IMachineState, curUsings: UsingE
     let regRegex = /^(?<reg>R\d+)/;
     let mvcRegex = /^(?<displace>\d+)\((?<length>\d+),(?<reg>R\d+)\)/;
     let dispReg = /^(?<displace>\d+)\((?<reg>R\d+)\)/;
-    let inlineConstStr = /^=C'(?<constStr>[^']+)'/;
+    let inlineConstStr = /^=C["'](?<constStr>[^']+)["']/;
     let inlineConstNum = /^=(?<prefix>[BFX])'(?<constNum>[^']+)'/;
     let literalCReg = /^C'(?<char>\d+)'/;
     let immediateVal = /^(?<immediate>\d+)/;
@@ -245,13 +242,16 @@ function parseOperand(operand: string, machine: IMachineState, curUsings: UsingE
         let dsectField = undefined;
         for(let ind = 0; ind < machine.dsectParsed.length; ind++){
             dsectField = machine.dsectParsed[ind].find(field => field.Name === name);
+            if(dsectField !== undefined){
+                break;
+            }
         }
         if(dsectField === undefined){
             //May be a JUMP Label, need to store in constStr0
             info.baseReg = 'R0' as RegisterName;
             info.constStr = name;
         } else {
-            let reg = findUsing(curUsings, name);
+            let reg = findUsing(curUsings, name, machine);
             if(reg === null){
                 throw new Error(`No active USING for DSECT ${name}`);
             }
@@ -316,20 +316,22 @@ function dropUsing(usingList: UsingEntry[], register: RegisterName){
  * @param usingList  : List of active USINGs
  * @param dsectField : DSECT Field we're looking for 
  * @param machine    : Machine state
- * @returns 
+ * @returns          : Base Register for DSECT or NULL 
  */
 function findUsing(usingList: UsingEntry[], dsectField: string, machine: IMachineState): RegisterName | null{
     let fieldEntry = undefined;
+    let dsectName: string;
     for(let i = 0; i < machine.dsectParsed.length; i++){
         fieldEntry = machine.dsectParsed[i].find(ent => ent.Name === dsectField);
         if(fieldEntry !== undefined){
+            dsectName = machine.dsectParsed[i][0].Name;
             break;
         }
     }
     if(fieldEntry === undefined){
         return null;
     }
-    let entry = usingList.find(ent => ent.dsectName === dsectField);
+    let entry = usingList.find(ent => ent.dsectName === dsectName);
     if(entry === undefined){
         // No USING for that DSECT name
         return null;
@@ -347,16 +349,17 @@ function findUsing(usingList: UsingEntry[], dsectField: string, machine: IMachin
  */
 function loadDSECTOffset(dsectName: string, register: RegisterName, machine: IMachineState){
     let dsectEntry = undefined;
+    let dsectEntryFound = 0;
     for(let i = 0; i < machine.dsectParsed.length; i++){
         dsectEntry = machine.dsectParsed[i].find(ent => (ent.DStype === 'name field' && ent.Name === dsectName));
         if(dsectEntry !== undefined){
-            break;
+            machine.registers[register] = dsectEntry.offset;
+            dsectEntryFound = 1;
         }
     }
-    if(dsectEntry === undefined){
+    if(dsectEntry === undefined && dsectEntryFound === 0){
         return -1;
     }
-    machine.registers[register] = dsectEntry.offset;
     return 0;
 }
 
