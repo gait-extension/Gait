@@ -204,13 +204,16 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
 
     public interpret_dsect() {
 
-        // Splits lines from highlighted input
-        let dsectPlaintext = highlighted_section();
+        // Splits lines from entire module text input
+        let dsectPlaintext = get_entire_module();
         let dsectLines = dsectPlaintext.split("\n");
         let offsetCounter = 0;
         
         // Loops through line by line
         for (let i = 0; i < dsectLines.length; i++) {
+            //create variables for counting dsect and flag for in dsect
+            let dsectcounter = 0;
+            let indsect = false;
 
             //tests for comments at beginning of line
             let regex = /^[*]/;
@@ -218,11 +221,20 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
             if (result === true){
                 //do nothing here, just ignoring comments   
             }else{
-                //handler for the offset counter for each DS/DC type
-                this.machineState.dsectParsed.push(dsect_parser(dsectLines[i], offsetCounter));
                 
-                //add offset to counter after calculating in parser
-                offsetCounter += this.machineState.dsectParsed[this.machineState.dsectParsed.length - 1].bytelength;
+                let temptokens = dsectLine.match(/^(\S+)?\s+(\S+)\s+(\S+)/) || [];
+                let tokens = temptokens.splice(1);
+
+                //handler for the offset counter for each DS/DC type
+                let parsedlinereturn = dsect_parser(dsectLines[i], offsetCounter);
+                if(parsedlinereturn.DStype === 'Unsupported'){
+                    //do nothing
+                }else{
+                    this.machineState.dsectParsed.push(parsedlinereturn);
+                    
+                    //add offset to counter after calculating in parser
+                    offsetCounter += this.machineState.dsectParsed[this.machineState.dsectParsed.length - 1].bytelength;
+                }
             }
             
         }
@@ -277,7 +289,13 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
     }
 }
 
+function get_entire_module() {
+    const editor = vscode.window.activeTextEditor;
+    if (!editor) return '';
 
+    const module_text = editor.document.getText();
+    return module_text;
+}
 //gets section of code that user highlights and returns it as string
 function highlighted_section() {
     const editor = vscode.window.activeTextEditor;
