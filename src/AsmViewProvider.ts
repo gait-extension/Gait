@@ -285,7 +285,7 @@ function highlighted_section() {
     
     const selection = editor.selection;
     if (selection && !selection.isEmpty) {
-        const selectionRange = new vscode.Range(selection.start.line, selection.start.character, selection.end.line, selection.end.character);
+        const selectionRange = new vscode.Range(selection.start.line, 0, selection.end.line, 72);
         const highlighted = editor.document.getText(selectionRange);
         return highlighted;
     }

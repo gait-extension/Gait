@@ -57,38 +57,50 @@ function RunScreen() {
 
 function CodeSection() {
     let {machine} = useMachineStore();
-    let [tab, setTab] = useState<string>('Code');
     let nextInstr = machine?.parsedCode[machine.psw];
-    if(nextInstr?.codeLine.operation === "DS"){
+    if (nextInstr?.codeLine.operation === "DS") {
         nextInstr = machine?.parsedCode[machine.psw+1];
     }
 
     return (
-        <div style={{width: '45vw', display: 'inline-block', position: 'relative'}}>
-            <ExecuteControls/>
-            <div>Next Instruction: <code>{nextInstr?.codeLine.rawCode || 'None'}</code></div>
-            <div>PSW: <code>{machine?.psw}</code></div>
-            <RegistersView/>
-            <button style={{marginTop: 20}} onClick={() => setTab(tab === 'Code' ? 'WTO' : 'Code')}>{tab === 'Code' ? 'Switch to WTO' : 'Switch to Code'}</button>
-            <TextView label={tab} text={tab === 'Code' ? machine.rawCode : machine.wto}/>
+        <div className="flexcontainer">
+            
+            <div className='emptybg'>
+            </div>
+            <div className="griditem">
+                <ExecuteControls/>
+                <div>Next Instruction: <code>{nextInstr?.codeLine.rawCode || 'None'}</code></div>
+                <div>PSW: <code>{machine?.psw}</code></div>
+            </div>
+            
+            <div className="griditem">
+                <RegistersView/>
+            </div>
         </div>
     )
 }
 
 function MemorySection() {
     const [tab, setTab] = useState<string>('json');
+    const [tab2, setTab2] = useState<string>('Code');
     const { machine } = useMachineStore();
 
     return (
-        <div style={{width: '45vw', display: 'inline-block', position: 'absolute'}}>
-            <div>
-            <button onClick={() => setTab('json')} style={{marginRight: 10}}>JSON View</button>
-            <button onClick={() => setTab('field')} style={{marginRight: 10}}>Field View</button>
-            <button onClick={() => setTab('memory')} style={{marginRight: 10}}>Memory View</button>
+        <div className="gridcontainer">
+            <div className="griditem">
+                <button onClick={() => setTab2(tab2 === 'Code' ? 'WTO' : 'Code')}>{tab2 === 'Code' ? 'Switch to WTO' : 'Switch to Code'}</button>
+                <TextView label={tab2} text={tab2 === 'Code' ? machine.rawCode : machine.wto}/>
             </div>
-            {tab === 'json' ? <TextView label='DSECT' text={JSON.stringify(machine.dsectParsed, null, 2)}/> : null}
-            {tab === 'field' ? <FieldView/> : null}
-            {tab === 'memory' ? <MemoryView/> : null}
+            <div className="griditem">
+                <div style={{height:'20px'}}>
+                    <button onClick={() => setTab('json')} style={{marginRight: 10}}>JSON View</button>
+                    <button onClick={() => setTab('field')} style={{marginRight: 10}}>Field View</button>
+                    <button onClick={() => setTab('memory')} style={{marginRight: 10}}>Memory View</button>
+                </div>
+                {tab === 'json' ? <TextView label='DSECT' text={JSON.stringify(machine.dsectParsed, null, 2)}/> : null}
+                {tab === 'field' ? <FieldView/> : null}
+                {tab === 'memory' ? <MemoryView/> : null}
+            </div>
         </div>
     )
 }
@@ -102,12 +114,14 @@ function FieldView() {
     return (
         <div style={{width: '100%'}}>
             <table>
-                <tr>
-                    <th>Field</th>
-                    <th>Type</th>
-                    <th>Value</th>
-                </tr>
-                {machine.dsectParsed.slice(1).map((field) => <DsectField base={machine.dsectParsed[0].offset} field={field} mem={newMem}/>)}
+                <tbody>
+                    <tr>
+                        <th>Field</th>
+                        <th>Type</th>
+                        <th>Value</th>
+                    </tr>
+                    {machine.dsectParsed.slice(1).map((field) => <DsectField base={machine.dsectParsed[0].offset} field={field} mem={newMem}/>)}
+                </tbody>
             </table>
         </div>
     )
@@ -158,23 +172,25 @@ function RegistersView() {
 
     return (
         <div>
-            <h4>
+            <h4 style={{margin: 0, height: '10px'}}> 
                 Registers:
             </h4>
 
-            <table>
-                <tr>
-                    {[0,1,2,3].map((index) => <Register index={index}/>)}
-                </tr>
-                <tr>
-                    {[4,5,6,7].map((index) => <Register index={index}/>)}
-                </tr>
-                <tr>
-                    {[8,9,10,11].map((index) => <Register index={index}/>)}
-                </tr>
-                <tr>
-                    {[12,13,14,15].map((index) => <Register index={index}/>)}
-                </tr>
+            <table className="registers">
+                <tbody>
+                    <tr>
+                        {[0,1,2,3].map((index) => <Register index={index}/>)}
+                    </tr>
+                    <tr>
+                        {[4,5,6,7].map((index) => <Register index={index}/>)}
+                    </tr>
+                    <tr>
+                        {[8,9,10,11].map((index) => <Register index={index}/>)}
+                    </tr>
+                    <tr>
+                        {[12,13,14,15].map((index) => <Register index={index}/>)}
+                    </tr>
+                </tbody>
             </table>
             
         </div>
@@ -232,21 +248,23 @@ function MemoryView() {
         </select>
         <div>
             <table>
-                <tr>
-                    <th>Address</th>
-                    <th colSpan={16}>Content</th>
-                </tr>
-                {rows.map((row, idx) => {
-                    let addr = parseInt(page, 10) + 16 * idx;
-                    return <tr>
-                        <th>0x{addr.toString(16).toUpperCase()}</th>
-                        {row.map((val, col) => {
-                            let value = val.toString(16).toUpperCase()
-                            if (value.length == 1) value = '0' + value;
-                            return <td><input style={{fontFamily: 'monospace, monospace', width: 20}} value={value} onChange={(evt) => setMem(Number(page), idx*16+col, evt.target.value)}/></td>
-                        })}
+                <tbody>
+                    <tr>
+                        <th>Address</th>
+                        <th colSpan={16}>Content</th>
                     </tr>
-                })}
+                    {rows.map((row, idx) => {
+                        let addr = parseInt(page, 10) + 16 * idx;
+                        return <tr>
+                            <th>0x{addr.toString(16).toUpperCase()}</th>
+                            {row.map((val, col) => {
+                                let value = val.toString(16).toUpperCase()
+                                if (value.length == 1) value = '0' + value;
+                                return <td><input style={{fontFamily: 'monospace, monospace', width: 20}} value={value} onChange={(evt) => setMem(Number(page), idx*16+col, evt.target.value)}/></td>
+                            })}
+                        </tr>
+                    })}
+                </tbody>
             </table>
         </div>
     </div>);

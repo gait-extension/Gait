@@ -77,7 +77,7 @@ export const formats: InstructionFormat[] = [
     },
     {
         formatName: "My-Jump",
-        operandTypes:["special"], //This was a specialStr, not sure what to do here
+        operandTypes:["inline-const-str"], 
         length: 4
     },
     {
@@ -99,204 +99,211 @@ export const formats: InstructionFormat[] = [
 
     }
  */
-
 ];
+
+function findFormat(fmt: string) {
+    let format = formats.find(f => f.formatName === fmt);
+    if (format === undefined) {
+        throw Error(`Format '${fmt}' not found`);
+    }
+    return format;
+}
 
 export const supportedInstructions: InstructionSpec[] = [
     {
         mnemonic: "A", 
         name: "Add(32)",
-        format: formats[0] //RX-a
+        format: findFormat("RX-a"),
     },
     {
         mnemonic: "S",
         name: "Subtract(32)", 
-        format: formats[0] //RX-a
+        format: findFormat("RX-a"),
     },
     {
         mnemonic: "M",
         name: "Multiply(32)",
-        format: formats[0] //RX-a
+        format: findFormat("RX-a"),
     },
     {
         mnemonic: "D",
         name: "Divide(32)",
-        format: formats[0] //RX-a
+        format: findFormat("RX-a"),
     },
     {
         mnemonic: "AHI",
         name: "Add Halfword Immediate(32<-16)",
-        format: formats[5] //RI-a
+        format: findFormat("RI-a"),
     },
     {
         mnemonic: "C",
         name: "Compare(32)",
-        format: formats[0] //RX-a
+        format: findFormat("RX-a"),
     },
     {
         mnemonic: "MVC",
         name: "Move (character)",
-        format: formats[4] //SS-a
+        format: findFormat("SS-a"),
     },
     {
         mnemonic: "L",
         name: "Load(32)",
-        format: formats[0] //RX-a
+        format: findFormat("RX-a"),
     },
     {
         mnemonic: "ST",
         name: "Store(32)",
-        format: formats[0] //RX-a
+        format: findFormat("RX-a"),
     },
     {
         mnemonic: "LR",
         name: "Load Register(32)",
-        format: formats[2] //RR
+        format: findFormat("RR"),
     },
     {
         mnemonic: "LA",
         name: "Load Address",
-        format: formats[0] //RX-a
+        format: findFormat("RX-a"),
     },
     {
         mnemonic: "LHI",
         name: "Load Halfword Immediate(32<-16)",
-        format: formats[5] //RI-a
+        format: findFormat("RI-a"),
     },
     {
         mnemonic: "DR",
         name: "Divide (32<-64)",
-        format: formats[2] //RR
+        format: findFormat("RR"),
     },
     {
         mnemonic: "LTR",
         name: "Load and Test(32)",
-        format: formats[2] //RR
+        format: findFormat("RR"),
     },
     {
         mnemonic: "SLFI",
         name: "Subtract Logical Immediate(32)",
-        format: formats[6] //RIL-a
+        format: findFormat("RIL-a"),
     },
     {
         mnemonic: "LLC",
         name: "Load Logical Character(32<-8)",
-        format: formats[7] //RXY-a
+        format: findFormat("RXY-a"),
     },
     {
         mnemonic: "XC",
         name: "Exclusive OR(Character)",
-        format: formats[4] //SS-a
+        format: findFormat("SS-a"),
     },
     {
         mnemonic: "STH",
         name: "Store Halfword(16)",
-        format: formats[0] //RX-a
+        format: findFormat("RX-a"),
     },
     {
         mnemonic: "STC",
         name: "Store Halfword",
-        format: formats[0] //RX-a
+        format: findFormat("RX-a"),
     },
     {
         mnemonic: "CR",
         name: "Compare Registers(32)",
-        format: formats[2] //RR
+        format: findFormat("RR"),
     },
     {
         mnemonic: "BR",
         name: "Branch(32)",
-        format: formats[8] //My-Branch
+        format: findFormat("My-Branch"),
     },
     {
         mnemonic: "B",
         name: "Branch(32)",
-        format: formats[8] //My-Branch
+        format: findFormat("My-Branch"),
     },
     {
         mnemonic: "BAS",
         name: "Branch and Save(32)",
-        format: formats[0] //RX-a
+        format: findFormat("RX-a"),
     },
     {
         mnemonic: "JZ",
         name: "Jump Zero(32)",
-        format: formats[9] //My-Jump
+        format: findFormat("My-Jump"),
     },
     {
         mnemonic: "JNZ",
         name: "Jump Not Zero(32)",
-        format: formats[9] //My-Jump
+        format: findFormat("My-Jump"),
     },
     {
         mnemonic: "J",
         name: "Jump (32)",
-        format: formats[9] //My-Jump
+        format: findFormat("My-Jump"),
     },
     {
         mnemonic: "XR",
         name: "Exclusive OR(32)",
-        format: formats[2] //RR
+        format: findFormat("RR"),
     },
     {
         mnemonic: "WTO",
         name: "Write to Operator",
-        format: formats[10] //WTO
+        format: findFormat("WTO"),
     },
     {
         mnemonic: "DS",
         name: "Defined Storage",
-        format: formats[11] //Dummy
+        format: findFormat("Dummy"),
     },
     {
         mnemonic: "AGR",
         name: "Add Register (64 Bit-Registers)",
-        format: formats[2] //RRE
+        format: findFormat("RRE"),
     },
     {
         mnemonic: "SGR",
         name: "Subtract Register (64 Bit-Registers)",
-        format: formats[2] //RRE
+        format: findFormat("RRE"),
     },
     {
         mnemonic: "CGR",
         name: "Compare (64 Bit-Registers)",
-        format: formats[2] //RRE
+        format: findFormat("RRE"),
     },
     {
         mnemonic: "NGR",
         name: "AND Register (64 Bit-Registers)",
-        format: formats[2] //RRE
+        format: findFormat("RRE"),
     },
     {
         mnemonic: "OGR",
         name: "OR Register (64 Bit-Registers)",
-        format: formats[2] //RRE
+        format: findFormat("RRE"),
     },
     {
         mnemonic: "XGR",
         name: "XOR Register (64 Bit-Registers)",
-        format: formats[2] //RRE
+        format: findFormat("RRE"),
     },
     {
         mnemonic: "LGR",
         name: "Load Register (64 Bit-Registers)",
-        format: formats[2] //RRE 
+        format: findFormat("RRE"), 
     },
     {
         mnemonic: "SR",
         name: "Subtract Register",
-        format: formats[2] //RR
+        format: findFormat("RR"),
     },
     {
         mnemonic: "MR",
         name: "Multiply Register",
-        format: formats[2] //RR
+        format: findFormat("RR"),
     },
     {
         mnemonic: "AR",
         name: "Add Register",
-        format: formats[2] //RR
+        format: findFormat("RR"),
     }
 
     /* 
@@ -316,27 +323,27 @@ export const supportedInstructions: InstructionSpec[] = [
     {
         mnemonic: "LPDR",
         name: "Load Positive(L)",
-        format: formats[2] //RR
+        format: findFormat("RR"),
     },
     {
         mnemonic: "LCDR",
         name: "Load Complement(L)",
-        format: formats[2] //RR
+        format: findFormat("RR"),
     },
     {
         mnemonic: "LPER",
         name: "Load Positive(S)",
-        format: formats[2] //RR
+        format: findFormat("RR"),
     },
     {
         mnemonic: "LNR",
         name: "Load Negative",
-        format: formats[2] //RR
+        format: findFormat("RR"),
     },
     {
         mnemonic: "LPR",
         name: "Load Positive",
-        format: formats[2] //RR
+        format: findFormat("RR"),
     },
     
 

@@ -127,8 +127,8 @@ function parseOperand(operand: string, machine: IMachineState, curUsing: string)
     let regRegex = /^(?<reg>R\d+)/;
     let mvcRegex = /^(?<displace>\d+)\((?<length>\d+),(?<reg>R\d+)\)/;
     let dispReg = /^(?<displace>\d+)\((?<reg>R\d+)\)/;
-    let adconRegex = /^=C'(?<string>[^']+)'/;
-    let fullWrdLit = /^=F'(?<string>\d+)'/;
+    let inlineConstStr = /^=C'(?<constStr>[^']+)'/;
+    let inlineConstNum = /^=(?<prefix>[BFX])'(?<constNum>[^']+)'/;
     let literalCReg = /^C'(?<char>\d+)'/;
     let immediateVal = /^(?<immediate>\d+)/;
     let wtoDsect = /^TEXT=(?<dsect>\w+)/;
@@ -137,8 +137,8 @@ function parseOperand(operand: string, machine: IMachineState, curUsing: string)
         [regRegex, "register"],
         [mvcRegex, "base-displacement"],
         [dispReg, "base-displacement-length"],
-        [adconRegex, "special"],  //This was "special" before, not sure what to do
-        [fullWrdLit, "special"],    //Fullword Literal
+        [inlineConstStr, "inline-const-str"],
+        [inlineConstNum, "inline-const-num"],
         [literalCReg, "immediate"],
         [immediateVal, "immediate"],
         [wtoDsect, "base-displacement"],
@@ -165,9 +165,21 @@ function parseOperand(operand: string, machine: IMachineState, curUsing: string)
         mask: 0
     };
 
-    if (operand1.groups?.string) {
+    if (operand1.groups?.constStr) {
         info.baseReg = 'R0' as RegisterName;
-        info.specialStr = operand1.groups?.string;  //What to do about specialStr?
+        info.constStr = operand1.groups?.constVal; 
+    } else if (operand1.groups?.constNum){
+        info.baseReg = 'R0' as RegisterName;
+        if(operand1.groups?.prefix === "B"){
+            // Binary format (Base 2)
+            info.immediate = parseInt(operand1.groups?.constNum ?? '0',2);
+        } else if (operand1.groups?.prefix === "F"){
+            // Fixed point (Base 10)
+            info.immediate = parseInt(operand1.groups?.constNum ?? '0',10);
+        } else {
+            // Hexadecimal (Base 16)
+            info.immediate = parseInt(operand1.groups?.constNum ?? '0',16);
+        }
     } else if (operand1.groups?.dsect) {
         // do dsect processing
         let fields = machine.dsectParsed;
@@ -185,7 +197,7 @@ function parseOperand(operand: string, machine: IMachineState, curUsing: string)
         if(!found){
             //May be a JUMP Label, need to store in special
             info.baseReg = 'R0' as RegisterName;
-            info.specialStr = name;  //What to do about specialStr?
+            info.constStr = name;
         }
     } else {
         info.baseReg = (operand1.groups?.reg ?? 'R0') as RegisterName;

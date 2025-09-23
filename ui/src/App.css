@@ -8,9 +8,60 @@ html {
 }
 
 textarea {
-    background-color: transparent;
-    width: 29vw;
-    height: 75vh;
-    color: white;
-    margin: 5px;
+  background-color: transparent;
+  width: 29vw;
+  height: 75vh;
+  color: white;
+  margin: 5px;
+}
+button {
+  background-color: white;
+  color:black;
+  border-radius: 25px;
+  border-style: none;
+}
+
+.controls{
+  background-color: rgb(86, 86, 86);
+  padding-top: 10px;
+  padding-bottom: 10px;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  border-radius: 25px;
+  width:175px;
+}
+.bggray{
+  background-color: rgb(86, 86, 86);
+  margin-left: 20px;
+}
+.registers{
+  color: white;
+  background-color: rgb(86, 86, 86);
+  margin-top: 10px;
+  border-radius: 25px;
+  padding: 10px;
+}
+.gridcontainer{
+  display: grid;
+  grid-template-columns: 1fr 1fr; /* Creates two equal-width columns */
+  gap: 0px; 
+}
+.flexcontainer{
+  display: flex; /* Makes the container a flex container */
+  /* Optional properties for alignment and spacing */
+  justify-content: left; /* Distributes space evenly */
+}
+.griditem{
+  padding: 20px;
+}
+.emptybg{
+  width: 400px;
+  height: 117px;
+  position: absolute;
+  top: 40;
+  left: 20;
+  background-color: rgb(86, 86, 86);
+  border-radius: 0px 0px 0px 25px;
+  z-index: -1;
 }

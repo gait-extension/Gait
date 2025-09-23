@@ -12,7 +12,7 @@ export default function ExecuteControls() {
     }
 
 
-    return <div>
+    return <div className="controls">
     <button style={{marginRight: 10}} onClick={toggle}>{running ? 'Stop' : 'Run'}</button>
     <button disabled={running} onClick={runInterpreterSBS}>Step</button>
 

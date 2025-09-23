@@ -27,7 +27,8 @@ export interface Instruction {
 /**
  * OperandType for any machine instruction operand - this is determined by the instruction format (usually)
  */
-export type OperandType = "register" | "base-displacement" | "base-displacement-length" | "immediate" | "special";  //Operand type
+export type OperandType = "register" | "base-displacement" | "base-displacement-length" | "immediate" | "inline-const-str" | 
+                          "inline-const-num";  //Operand type
 
 /**
  * Real instruction operand -- All operands ultimately resolve to:
@@ -61,7 +62,7 @@ export interface Operand {
     length: number;
     immediate: number;
     mask: number;
-    specialStr?: string;       //Field used for =C'' and Jumps, will remove later
+    constStr?: string;       //Field used for text inline consts and Jumps
 }
 
 /**
@@ -77,7 +78,7 @@ export interface InstructionSpec {
     mnemonic: string;
     name?: string;               // not necessary
     format: InstructionFormat;
-    opCode?: string;            //Put in for future use
+    opCode?: OperandType[];            //Put in for future use
     execution?: (machine: IMachineState, operands: Operand[]) => void;
 }
 
