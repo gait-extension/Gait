@@ -1,5 +1,6 @@
 import Memory from "./Memory";
 import { DSinterface } from "./ParserInterfaces";
+import { DCinterface } from "./ParserInterfaces";
 import { Instruction } from "./ParserInterfaces";
 
 //Register names
@@ -21,6 +22,7 @@ interface IMachineState {
     rawCode: string;
     memory: Memory;     //Allocates memory
     dsectParsed: DSinterface[][];     //Contains parsed data derived from DSECT i.e label, Defined Constant Values.
+    DClist: DCinterface[];
     parsedCode: Instruction[];      //Contains pasrsed instruction data from the CSECT
     wto: string;    
 };

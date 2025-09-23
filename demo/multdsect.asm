@@ -66,7 +66,6 @@ TEST_DCB1   DC    F'4'
 TEST_DCB2   DC    F'8'                                                     
 DSA_LEN     EQU   *-DSA                                                 
 *                                                                       
-         END   HELODEMO    
 *
 DSB         DSECT 0D                                                    
             DS    18F            18 fullwords for save area             

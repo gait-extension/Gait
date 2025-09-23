@@ -162,3 +162,10 @@ export interface DSinterface {
     isDC: boolean;             //Validates if label associated is a declared constant
     
 }
+
+export interface DCinterface {
+    Name: string;
+    DCtype: string;
+    //types include C, B, F,,  X, A, P(decimal)
+    Value: string;
+}

@@ -4,6 +4,7 @@ import { dsect_parser } from './DsectParser';
 import Memory from './Memory';
 import { csectParser } from './CsectParser';
 import { execute } from './execute';
+import { DCinterface } from "./ParserInterfaces";
 import { off } from 'process';
 
 
@@ -43,7 +44,8 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
             statusBits: 0,
             memory: new Memory(),
             parsedCode: [],
-            dsectParsed: []
+            dsectParsed: [],
+            DClist: [],
         };
     }
 
@@ -228,12 +230,13 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
         let dsectPlaintext = get_entire_module();
         let dsectLines = dsectPlaintext.split("\n");
         let offsetCounter = 0;
+        //create variables for counting dsect and flag for in dsect
+        let dsectcounter = 0;
+        let indsect = false;
         
         // Loops through line by line
         for (let i = 0; i < dsectLines.length; i++) {
-            //create variables for counting dsect and flag for in dsect
-            let dsectcounter = 0;
-            let indsect = false;
+            
 
             //tests for comments at beginning of line
             let regex = /^[*]/;
@@ -241,19 +244,52 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
             if (result === true){
                 //do nothing here, just ignoring comments   
             }else{
-                
-                let temptokens = dsectLine.match(/^(\S+)?\s+(\S+)\s+(\S+)/) || [];
+
+                let temptokens = dsectLines[i].match(/^(\S+)?\s+(\S+)\s+(\S+)/) || [];
                 let tokens = temptokens.splice(1);
 
-                //handler for the offset counter for each DS/DC type
-                let parsedlinereturn = dsect_parser(dsectLines[i], offsetCounter);
-                if(parsedlinereturn.DStype === 'Unsupported'){
-                    //do nothing
-                }else{
-                    this.machineState.dsectParsed.push(parsedlinereturn);
+                console.log(tokens[1]);
+                console.log(i);
+                if(tokens[1] === "CSECT" && indsect === true){
+                    indsect = false;
+                    dsectcounter++;
+                }else if(tokens[1] === "DSECT" && indsect === true){
+                    indsect = true;
+                    this.machineState.dsectParsed.push([]);
+                    dsectcounter++;
+                    console.log("SECOND DSECT FOUND ", this.machineState.dsectParsed);
+                }else if(tokens[1] === "DSECT" && indsect === false){
+                    indsect = true;
+                    this.machineState.dsectParsed.push([]);
+                }
+                
+                if(tokens[1] === "DC"){
+
+                    //case for F
+                    if(tokens[2].startsWith("F")){
+                        let DCobj: DCinterface = {
+                            Name: tokens[0] || '',
+                            DCtype: 'F',
+                            Value: tokens[2].slice(2, -1)
+                        };
+                        this.machineState.DClist.push(DCobj);
+                        
+                    }else if(tokens[2].startsWith("C")){
+                    }
                     
-                    //add offset to counter after calculating in parser
-                    offsetCounter += this.machineState.dsectParsed[this.machineState.dsectParsed.length - 1].bytelength;
+                }else if(indsect === true){
+                    //handler for the offset counter for each DS/DC type
+                    let parsedobj = dsect_parser(dsectLines[i], offsetCounter);
+                    console.log("dsectcounter num:", dsectcounter);
+                    console.log(parsedobj);
+                    if(parsedobj.DStype === 'Unsupported'){
+                        //do nothing
+                    }else{
+                        
+                        this.machineState.dsectParsed[dsectcounter].push(parsedobj);
+                        //add offset to counter after calculating in parser
+                        offsetCounter += this.machineState.dsectParsed[dsectcounter][this.machineState.dsectParsed[dsectcounter].length - 1].bytelength;
+                    }
                 }
             }
             
@@ -262,32 +298,8 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
         console.log('Creating memory from DSECT...');
 
         //create memory and place into title offset
-        this.machineState.dsectParsed[0].offset = this.machineState.memory.allocateMemory(offsetCounter);
+        this.machineState.dsectParsed[dsectcounter][0].offset = this.machineState.memory.allocateMemory(offsetCounter);
 
-
-        //how to iterate through dsect
-            for(let it = 0; it <= this.machineState.dsectParsed.length; it++){
-
-                    //if type matches
-                    if(this.machineState.dsectParsed[it].DStype === "DCFullword"){
-
-                        //obtain the hexadecimal address
-                        let hexAddress = this.machineState.dsectParsed[it].offset;
-                        
-                        //obtain the parsed numerical value
-                        let parsedNum = Number(this.machineState.dsectParsed[it].value);
-
-                        //console.log(parsedNum, hexAddress);
-
-                        this.machineState.memory.writeFullword(hexAddress, parsedNum);
-
-                    }else{
-                        continue;
-                    }
-
-                //validate if is DC
-                }
-                //then within if statement add value to offset in memory.
 
         if (this._view) {
             this._view.show?.(true); // `show` is not implemented in 1.49 but is for 1.50 insiders
