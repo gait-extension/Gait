@@ -58,6 +58,11 @@ export default class Memory {
         for (let i=0; i<size; i++) {
             result = result << 8;
             let [block, offset] = this.decompose(address + i);
+
+            if (!(block in this.memory) || !(offset in this.memory[block])) {
+                throw new Error("ABEND S0C4. Attempted to read invalid memory address", {cause: `0x'${address.toString(16).toUpperCase()}' is not allocated memory.`});
+            }
+
             let nextByte = this.memory[block][offset];
             result = result | nextByte;
         }
@@ -69,6 +74,11 @@ export default class Memory {
         for (let i=size-1; i>=0; i--) {
             let byte = value & 0xFF;
             let [block, offset] = this.decompose(address + i);
+
+            if (!(block in this.memory) || !(offset in this.memory[block])) {
+                throw new Error("ABEND S0C4. Attempted to write to invalid memory address", {cause: `0x'${address.toString(16).toUpperCase()}' is not allocated memory.`});
+            }
+
             this.memory[block][offset] = byte;
             value = value >> 8;
         }

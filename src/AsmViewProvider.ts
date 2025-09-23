@@ -167,7 +167,14 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
 
         while (this.running && ranInstruction) {
             let wtoLen = this.machineState.wto.length;
-            ranInstruction = execute(this.machineState);
+
+            try {
+                ranInstruction = execute(this.machineState);
+            } catch (e) {
+                this.displayError(e as Error);
+                ranInstruction = false;
+            }
+
             if (this.machineState.wto.length !== wtoLen) {
                 this._view?.webview.postMessage({type: 'vm-new-wto', wto: this.machineState.wto});
             }
@@ -182,15 +189,28 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
 
     //runner for when step button pressed
     public runInterpreterSBS() {
-
         //The two code lines below execute instructions
-        let ranInstruction = execute(this.machineState);
-        if(!ranInstruction) this.machineState.psw = 0;
+        try {
+            let ranInstruction = execute(this.machineState);
+            if(!ranInstruction) this.machineState.psw = 0;
+        } catch (e) {
+            this.displayError(e as Error);
+        }
+        
         
 
         // Once done, this updates the UI
         this._view?.show?.(true);
         this._view?.webview.postMessage({ type: 'vm-run-update', machineState: this.machineState});
+    }
+
+    public displayError(e: Error) {
+        const opts: vscode.MessageOptions = {
+            detail: e.cause as string,
+            modal: !!e.cause,
+        }; 
+
+        vscode.window.showErrorMessage(e.message, opts);
     }
 
      //runner for when clear button pressed.
