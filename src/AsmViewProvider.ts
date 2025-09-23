@@ -149,6 +149,7 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
     
     //interpret function that pulls highlighted code and moves it to view/processing
     public interpret_code() {
+        this.interpret_dsect();
         let codePlaintext = highlighted_section();
         this.machineState.rawCode = codePlaintext;
         csectParser(codePlaintext.split("\n"), this.machineState);
@@ -230,7 +231,7 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
         let dsectPlaintext = get_entire_module();
         let dsectLines = dsectPlaintext.split("\n");
         let offsetCounter = 0;
-        
+
         //create variables for counting dsect and flag for in dsect
         let dsectcounter = 0;
         let indsect = false;

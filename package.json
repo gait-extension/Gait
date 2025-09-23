@@ -34,11 +34,6 @@
     "menus": {
       "editor/context": [
         {
-          "command": "hlasmtest.loaddsect",
-          "group": "HLASM",
-          "when": "editorTextFocus"
-        },
-        {
           "command": "hlasmtest.loadcsect",
           "group": "HLASM",
           "when": "editorTextFocus"
@@ -46,10 +41,6 @@
       ]
     },
     "commands": [
-      {
-        "command": "hlasmtest.loaddsect",
-        "title": "Load DSECT"
-      },
       {
         "command": "hlasmtest.loadcsect",
         "title": "Load Assembly Code"
