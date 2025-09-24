@@ -41,7 +41,7 @@ function WelcomeScreen() {
         <div>
             <h1>Welcome to the High-level Assembler Interpreter for VScode!</h1>
 
-            <p>Highlight a section of code and select either 'Load DSECT' or 'Load Assembly Code''</p>
+            <p>Highlight a section of code and select 'Load Assembly Code''</p>
         </div>
     );
 }

@@ -83,7 +83,7 @@ export function csectParser(preCode: string[], codeSegment: string[], machineSta
                 console.log("Skipping blank line", i);
                 continue;
             }
-            console.log("BROKE ON LINE", thisLine);
+            console.log(`BROKE ON LINE ${i+1}: ${thisLine}`);
             return;
         }
         let parsedGroups = parsedStrs.groups;
