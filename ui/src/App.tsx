@@ -8,7 +8,7 @@ import { DSinterface } from '../../src/ParserInterfaces';
 import Memory, { IMemoryBank } from '../../src/Memory';
 
 export function App() {
-    const { loaded, updateFromExtension, newWto } = useMachineStore();
+    const { loaded, updateFromExtension, stopFromExtension, newWto } = useMachineStore();
 
     once(() => {
         window.addEventListener('message', event => {
@@ -23,6 +23,11 @@ export function App() {
                 case 'vm-new-wto':
                     {
                         newWto(message.wto);
+                        break;
+                    }
+                case 'vm-termination':
+                    {
+                        stopFromExtension(message.machineState);
                         break;
                     }
             }
@@ -85,15 +90,16 @@ function MemorySection() {
     const [tab2, setTab2] = useState<string>('Code');
     const { machine } = useMachineStore();
 
-    const formatRawCodeWithArrow = (raw?: string, psw?: number) => {
+    const formatRawCodeWithArrow = (raw: string, psw: number) => {
         if (!raw) return '';
         const lines = raw.split('\n');
-        if (psw! < lines.length) {
+        if (psw < lines.length) {
             let temp_psw = psw!;
             
             while(machine.parsedCode[temp_psw].spec.format.formatName === 'Dummy') {
                 temp_psw = temp_psw + 1;
             }
+            
             if(temp_psw !== 0)
                 lines[machine.parsedCode[temp_psw-1].codeLine.lineNum] = '-> ' +  lines[machine.parsedCode[temp_psw-1].codeLine.lineNum]
             else
@@ -103,7 +109,7 @@ function MemorySection() {
     };
     }
 
-    const displayText = tab2 === 'Code' ? formatRawCodeWithArrow(machine?.rawCode, machine?.psw) : (machine?.wto ?? '');
+    const displayText = tab2 === 'Code' ? formatRawCodeWithArrow(machine.rawCode, machine.psw) : (machine.wto ?? '');
 
     return (
         <div className="gridcontainer">

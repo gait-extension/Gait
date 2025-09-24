@@ -179,6 +179,7 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
 
             try {
                 ranInstruction = execute(this.machineState);
+                this._view?.webview.postMessage({ type: 'vm-run-update', machineState: this.machineState});
                 // yield to any processes waiting to execute
                 // awaiting a promise puts us at the back of the event loop until the promise resolves
                 // setImmediate schedules a callback (the resolve of the promise) to run after all waiting IO callbacks have been processed
@@ -197,7 +198,7 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
         this.machineState.psw = 0;
         // Once done, this updates the UI
         this._view?.show?.(true);
-        this._view?.webview.postMessage({ type: 'vm-run-update', machineState: this.machineState});
+        this._view?.webview.postMessage({ type: 'vm-termination', machineState: this.machineState});
     }
 
 

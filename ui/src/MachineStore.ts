@@ -4,13 +4,13 @@ import VsCodeApi from "./VsCodeApi";
 import { produce } from "immer";
 import _ from 'lodash';
 import Memory from '../../src/Memory';
-import { dsect_parser } from '../../src/DsectParser';
 
 export interface MachineStore {
     loaded: boolean;
     machine: IMachineState;
     running: boolean;
     updateFromExtension: (machine: IMachineState) => void;
+    stopFromExtension: (machine: IMachineState) => void;
     updateRegister: (reg: number, value: number) => void;
     stopInterpreter: () => void;
     runInterpreter: () => void;
@@ -76,14 +76,13 @@ const useMachineStore = create<MachineStore>((_set, get) => {
         }),
 
         updateFromExtension: setter((state, newMachine) => {
-            state.running = false;
             state.loaded = true;
             state.machine = newMachine;
-            /* let newMem = new Memory();
-            let ref = newMachine.memory;
-            newMem.memory = ref.memory;
-            newMem.nextAddress = ref.nextAddress;
-            state.machine.memory = newMem; */
+        }),
+
+        stopFromExtension: setter((state, newMachine) => {
+            state.running = false;
+            state.machine = newMachine;
         }),
 
         runInterpreter: setter((state) => {
@@ -94,16 +93,15 @@ const useMachineStore = create<MachineStore>((_set, get) => {
             });
         }),
 
-        runInterpreterSBS: setter((state) => {
-            state.running = true;
+        runInterpreterSBS: () => {
             VsCodeApi.postMessage({
                 type: 'run-interpreter-sbs',
                 machineState: get().machine,
             });
-        }),
+        },
 
         clearFunc: setter((state) => {
-            state.running = true;
+            state.running = false;
             VsCodeApi.postMessage({
                 type: 'reset-machine-state',
                 machineState: get().machine
@@ -112,11 +110,12 @@ const useMachineStore = create<MachineStore>((_set, get) => {
             
         }),
 
-        stopInterpreter: () => {
+        stopInterpreter: setter((state) => {
+            state.running = false;
             VsCodeApi.postMessage({
                 type: 'stop-interpreter',
             });
-        },
+        }),
 
         newWto: setter((state, wto) => {
             state.machine.wto = wto;
