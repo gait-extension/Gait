@@ -93,11 +93,11 @@ function MemorySection() {
     const formatRawCodeWithArrow = (raw: string, psw: number) => {
         if (!raw) return '';
         const lines = raw.split('\n');
-        if (psw < lines.length) {
-            let temp_psw = psw!;
+        if (psw < machine.parsedCode.length) {
+            let temp_psw = psw;
             
             while(machine.parsedCode[temp_psw].spec.format.formatName === 'Dummy') {
-                temp_psw = temp_psw + 1;
+                if (++temp_psw >= machine.parsedCode.length) return '';
             }
             
             if(temp_psw !== 0)
