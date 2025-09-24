@@ -1,7 +1,7 @@
 import IMachineState, { RegisterName } from "./IMachineState";
 
 /**
- * CodeLine is output by the very first parsing step -- Just split by label / operation / operands
+ * machine.parsedCode[machine.psw].codeLine.operationLine is output by the very first parsing step -- Just split by label / operation / operands
  * 
  * Including lineNum might be nice as well
  */

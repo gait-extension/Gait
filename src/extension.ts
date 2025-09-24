@@ -17,7 +17,6 @@ export function activate(context: vscode.ExtensionContext) {
     );
 	
 	
-	
     // The commands have been defined in the package.json file
     // This command parses the DSECT, creates memory and loads the jsonified output into the DSECT section
     var disposable = vscode.commands.registerCommand('hlasmtest.loaddsect', () => {
