@@ -69,7 +69,7 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
         };
 
         this._getHtmlForWebview(webviewView.webview);
-        webviewView.webview.onDidReceiveMessage(data => {
+        webviewView.webview.onDidReceiveMessage(async data => {
 			switch (data.type) {
 				case 'run-interpreter':
 					{
@@ -170,7 +170,7 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
     }
     
     //runner for when run button pressed
-    public runInterpreter() {
+    public async runInterpreter() {
         let ranInstruction = true;
         this.running = true;
 
@@ -179,6 +179,11 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
 
             try {
                 ranInstruction = execute(this.machineState);
+                // yield to any processes waiting to execute
+                // awaiting a promise puts us at the back of the event loop until the promise resolves
+                // setImmediate schedules a callback (the resolve of the promise) to run after all waiting IO callbacks have been processed
+                await new Promise(resolve => setImmediate(resolve));
+
             } catch (e) {
                 this.displayError(e as Error);
                 ranInstruction = false;

@@ -61,6 +61,7 @@ const useMachineStore = create<MachineStore>((_set, get) => {
                 R12: 0, R13: 0, R14: 0, R15: 0,
             },
             memory: new Memory(),
+            DClist: [],
         },
 
         /* Example of how to update state. When you call this, it's just called like this:
