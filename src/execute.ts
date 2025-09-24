@@ -506,7 +506,6 @@ export function execute(machine: IMachineState): boolean {
 
         // Validate target address
         if (targetAddress < 0 || targetAddress >= machine.parsedCode.length) {
-            // UPDATE ERROR HERE//////////////////////////////////////////
             throw new Error(`BAL: Invalid target address ${targetAddress}`);
         }
 
@@ -553,7 +552,6 @@ export function execute(machine: IMachineState): boolean {
 
         if (shouldBranch) {
             if (targetAddress < 0 || targetAddress >= machine.parsedCode.length) {
-                //UPDATE ERROR HERE//////////////////////////////////////////////
                 throw new Error(`BCR: Invalid target address ${targetAddress}`);
             }
             machine.psw = targetAddress;
@@ -1531,17 +1529,21 @@ export function execute(machine: IMachineState): boolean {
 
 function jump(machine: IMachineState): void {
     let i = 0;
+    let found = false;
     console.log("Code Label looking for0: ", machine.parsedCode[machine.psw].operands[0].constStr);
     while (i < machine.parsedCode.length) {
         // if (machine.parsedCode[i].label === machine.parsedCode[machine.psw].label) {
         console.log("Code Label tested: ", machine.parsedCode[i].codeLine.label);
         if (machine.parsedCode[i].codeLine.label === machine.parsedCode[machine.psw].operands[0].constStr) {
             machine.psw = i;
+            found = true;
             break;
         } else
             i++;
     }
-
+    if (!found){
+        throw new Error(`${machine.parsedCode[machine.psw].spec.mnemonic}: Code Label ${machine.parsedCode[machine.psw].operands[0].constStr} not found in selected section.`);
+    }
     machine.psw++;
 
 }

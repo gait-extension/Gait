@@ -80,7 +80,7 @@ export function csectParser(preCode: string[], codeSegment: string[], machineSta
         if(!parsedStrs){
             if(thisLine.match(/\s+/)){
                 // Parse failed, but line is blank
-                console.log("Skipping blank line ", i);
+                console.log("Skipping blank line", i);
                 continue;
             }
             console.log("BROKE ON LINE", thisLine);
