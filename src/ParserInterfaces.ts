@@ -6,7 +6,7 @@ import IMachineState, { RegisterName } from "./IMachineState";
  * Including lineNum might be nice as well
  */
 export interface CodeLine {
-    lineNum?: number;
+    lineNum: number;
     label: string;
     operation: string;
     operands: string;
