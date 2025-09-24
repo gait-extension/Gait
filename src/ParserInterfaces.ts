@@ -177,3 +177,12 @@ export interface UsingEntry {
     dsectName: string;        //DSECT name to look at 
     usingReg: RegisterName;   //Register DSECT is USING
 }
+
+/**
+ * Simple interface for the inline constant tracking pre-memory allocation
+ */
+export interface InlineConstEntry {
+    constVal: string | number; //Value is either =C or =X,F,B
+    offset: number;
+    length: number;
+}

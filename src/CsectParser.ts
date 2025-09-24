@@ -6,13 +6,15 @@ import {    //Import the objects from ParserInterfaces
     CodeLine,
     Operand,
     OperandType,
-    UsingEntry
+    UsingEntry,
+    InlineConstEntry
 } from '././ParserInterfaces';
 import IMachineState, { RegisterName } from './IMachineState'; //Import the registers and their names.
 
 export function csectParser(preCode: string[], codeSegment: string[], machineState: IMachineState){
     let inError = 0;
     let errorLine = 0;
+    let inlineConsts: InlineConstEntry[] = [];
     let parsedCodeLines: Instruction[] = [];
     let curUsings: UsingEntry[] = [];
     let csectsFound: string[] = [];
@@ -137,8 +139,8 @@ export function csectParser(preCode: string[], codeSegment: string[], machineSta
             showError(new Error(`Instruction '${parsedGroups.instr}' requires ${thisInstruction.format.operandTypes.length} operands, but ${currOperandCount} were used.`));
             continue;
         }
-        let op1 = parseOperand(parsedGroups.op1, machineState, curUsings); //Obtains the parsed operand 
-        let op2 = parseOperand(parsedGroups.op2, machineState, curUsings);
+        let op1 = parseOperand(parsedGroups.op1, machineState, curUsings, inlineConsts); //Obtains the parsed operand 
+        let op2 = parseOperand(parsedGroups.op2, machineState, curUsings, inlineConsts);
 
         if (!op1) {
             showError(new Error(`BAD OPERAND 1: ${parsedGroups.op1}`));
@@ -180,14 +182,37 @@ export function csectParser(preCode: string[], codeSegment: string[], machineSta
         parsedCodeLines.push(thisCodeInstr);
     }
     if(inError === 1){
-        //TODO: Rework to get better error message output
         showError(new Error("Errors found in code. Exiting..."));
+    } else {
+        // Allocate memory if there are any inline consts
+        if(inlineConsts.length > 0){
+            // Get each length, add up for whole space to allocate
+            let allocLength = 0;
+            for(let index = 0; index < inlineConsts.length; index++){
+                allocLength += inlineConsts[index].length;
+            }
+            machineState.memory.allocateMemory(allocLength, 0); //Override address 0 for consts
+            let currOffset = 0;
+            for(let index = 0; index < inlineConsts.length; index++){
+                let currInline = inlineConsts[index];
+                if (typeof currInline.constVal === "string"){
+                    for (let i = 0; i<currInline.constVal.length; i++){
+                        let thisChar = currInline.constVal.codePointAt(i);
+                        machineState.memory.writeByte(currOffset, thisChar ?? 0); //0 if call fails
+                        currOffset++;
+                    }
+                } else if (typeof currInline.constVal === "number"){
+                    machineState.memory.writeFullword(currOffset, currInline.constVal);
+                    currOffset += currInline.length;
+                }
+            }
+        }
     }
     machineState.parsedCode = parsedCodeLines;
     return;
 }
 
-function parseOperand(operand: string, machine: IMachineState, curUsings: UsingEntry[]): Operand | null {
+function parseOperand(operand: string, machine: IMachineState, curUsings: UsingEntry[], constArr: InlineConstEntry[]): Operand | null {
     if(!operand) return null;
     // Need to validate each operand is valid
     let regRegex = /^(?<reg>R\d+)/;
@@ -203,8 +228,8 @@ function parseOperand(operand: string, machine: IMachineState, curUsings: UsingE
         [regRegex, "register"],
         [mvcRegex, "base-displacement"],
         [dispReg, "base-displacement-length"],
-        [inlineConstStr, "inline-const-str"],
-        [inlineConstNum, "inline-const-num"],
+        [inlineConstStr, "base-displacement"],
+        [inlineConstNum, "base-displacement-length"],
         [literalCReg, "immediate"],
         [immediateVal, "immediate"],
         [wtoDsect, "base-displacement"],
@@ -232,19 +257,63 @@ function parseOperand(operand: string, machine: IMachineState, curUsings: UsingE
     };
 
     if (operand1.groups?.constStr) {
+        let constMemoryOffset;
+        if (constArr.length === 0) {
+            constMemoryOffset = 0;
+        } else {
+            let last = constArr[constArr.length - 1];
+            constMemoryOffset = last.offset + last.length;
+        }
+
+        let thisInline: InlineConstEntry = {
+            constVal: operand1.groups.constStr,
+            offset: constMemoryOffset,
+            length: operand1.groups.constStr.length
+        };
+
+        constArr.push(thisInline);
         info.baseReg = 'R0' as RegisterName;
-        info.constStr = operand1.groups?.constStr; 
+        info.displacement = constMemoryOffset;
+        info.length = operand1.groups.constStr.length;
+
     } else if (operand1.groups?.constNum){
+        let constMemoryOffset;
+        if (constArr.length === 0) {
+            constMemoryOffset = 0;
+        } else {
+            let last = constArr[constArr.length - 1];
+            constMemoryOffset = last.offset + last.length;
+        }
+
         info.baseReg = 'R0' as RegisterName;
+        info.length = 4;
         if(operand1.groups?.prefix === "B"){
             // Binary format (Base 2)
-            info.immediate = parseInt(operand1.groups?.constNum ?? '0',2);
+            let thisInline: InlineConstEntry = {
+                constVal: parseInt(operand1.groups?.constNum,2),
+                offset: constMemoryOffset,
+                length: 4 // Will need to be changed in future if larger is added
+            };
+            constArr.push(thisInline);
+            info.displacement = constMemoryOffset;
         } else if (operand1.groups?.prefix === "F"){
             // Fixed point (Base 10)
-            info.immediate = parseInt(operand1.groups?.constNum ?? '0',10);
+            let thisInline: InlineConstEntry = {
+                constVal: parseInt(operand1.groups?.constNum,10),
+                offset: constMemoryOffset,
+                length: 4 // Will need to be changed in future if larger is added
+            };
+            constArr.push(thisInline);
+            info.displacement = constMemoryOffset;
         } else {
             // Hexadecimal (Base 16)
-            info.immediate = parseInt(operand1.groups?.constNum ?? '0',16);
+            let thisInline: InlineConstEntry = {
+                constVal: parseInt(operand1.groups?.constNum,16),
+                offset: constMemoryOffset,
+                length: 4 // Will need to be changed in future if larger is added
+            };
+            constArr.push(thisInline);
+            info.displacement = constMemoryOffset;
         }
     } else if (operand1.groups?.dsect) {
         // do dsect processing

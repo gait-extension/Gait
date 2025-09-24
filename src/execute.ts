@@ -98,6 +98,14 @@ export function execute(machine: IMachineState): boolean {
         let length = op1.length;
         let toAddr = baseDisplacement(machine, op1);
 
+        let length1 = op[0].length ?? 1;
+        let length2 = op[1].length ?? 1;
+        let length;
+        if(length1 > length2) {
+            length = length2;
+        } else {
+            length = length1;
+        }
         if (op2.operandType === 'inline-const-str') {
             for (let i = 0; i < length; i++) {
                 let char = op2.constStr?.codePointAt(i) || 0;
