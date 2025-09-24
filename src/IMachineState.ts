@@ -11,20 +11,46 @@ export function nextRegister(reg: RegisterName): RegisterName {
     return RegisterNames[RegisterNames.indexOf(reg)+1];
 }
 
+export function serializeMachine(state: IMachineState) {
+    const replacer = (key: string, value: any) => {
+        if (typeof value === 'bigint') {
+            return value.toString(); // Convert BigInt to its string representation
+        }
+        return value;
+    };
+
+    return JSON.stringify(state, replacer);
+}
+
+export function deserializeMachine(json: string) {
+    let state: IMachineState = JSON.parse(json);
+    for (let reg of RegisterNames) {
+        state.registers[reg] = BigInt(state.registers[reg]);
+    }
+
+    let newMem = new Memory();
+    let ref = state.memory;
+    newMem.memory = ref.memory;
+    newMem.nextAddress = ref.nextAddress;
+    state.memory = newMem;
+    return state;
+}
+
 interface IMachineState {
     registers: {
-        [R in RegisterName]: number
+        [R in RegisterName]: bigint
     };
     
     psw: number;    //Program status word which contains the ILC, CC, Program Mask and the Instruction Address
     pswStored: number;  //Return address is stored after a jump for example.
-    statusBits: number; //Status bits represents the condition code for an instruction.
+    conditionCode: number; //Status bits represents the condition code for an instruction.
     rawCode: string;
     memory: Memory;     //Allocates memory
     dsectParsed: DSinterface[][];     //Contains parsed data derived from DSECT i.e label, Defined Constant Values.
     DClist: DCinterface[];
     parsedCode: Instruction[];      //Contains pasrsed instruction data from the CSECT
     wto: string;    
+    didJump?: boolean;
 };
 
 export default IMachineState;

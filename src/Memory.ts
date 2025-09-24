@@ -29,15 +29,15 @@ export default class Memory {
         return this.readSize(address, 1);
     }
 
-    writeFullword(address: number, value: number) {
+    writeFullword(address: number, value: number | bigint) {
         this.writeSize(address, 4, value);
     }
 
-    writeHalfword(address: number, value: number) {
+    writeHalfword(address: number, value: number | bigint) {
         this.writeSize(address, 2, value);
     }
 
-    writeByte(address: number, value: number) {
+    writeByte(address: number, value: number | bigint) {
         this.writeSize(address, 1, value);
     }
 
@@ -52,35 +52,37 @@ export default class Memory {
         return [block, address - block];
     }
 
-    private readSize(address: number, size: number): number {
-        let result = 0;
+    public readSize(address: number, size: number): bigint {
+        let result = 0n;
 
         for (let i=0; i<size; i++) {
-            result = result << 8;
+            result = result << 8n;
             let [block, offset] = this.decompose(address + i);
 
             if (!(block in this.memory) || !(offset in this.memory[block])) {
                 throw new Error("ABEND S0C4. Attempted to read invalid memory address", {cause: `0x'${address.toString(16).toUpperCase()}' is not allocated memory.`});
             }
 
-            let nextByte = this.memory[block][offset];
+            let nextByte = BigInt(this.memory[block][offset]);
             result = result | nextByte;
         }
 
         return result;
     }
 
-    private writeSize(address: number, size: number, value: number) {
+    public writeSize(address: number, size: number, value: number | bigint) {
+        value = BigInt.asUintN(size * 8, BigInt(value));
+        
         for (let i=size-1; i>=0; i--) {
-            let byte = value & 0xFF;
+            let byte = value & 0xFFn;
             let [block, offset] = this.decompose(address + i);
 
             if (!(block in this.memory) || !(offset in this.memory[block])) {
                 throw new Error("ABEND S0C4. Attempted to write to invalid memory address", {cause: `0x'${address.toString(16).toUpperCase()}' is not allocated memory.`});
             }
 
-            this.memory[block][offset] = byte;
-            value = value >> 8;
+            this.memory[block][offset] = Number(byte);
+            value = value >> 8n;
         }
     }
 }

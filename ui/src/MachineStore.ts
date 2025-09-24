@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import IMachineState, { RegisterName } from "../../src/IMachineState";
+import IMachineState, { RegisterName, serializeMachine } from "../../src/IMachineState";
 import VsCodeApi from "./VsCodeApi";
 import { produce } from "immer";
 import _ from 'lodash';
@@ -49,16 +49,16 @@ const useMachineStore = create<MachineStore>((_set, get) => {
         machine: {
             psw: 0,
             rawCode: '',
-            statusBits: 0,
+            conditionCode: 0,
             pswStored: 0,
             parsedCode: [],
             dsectParsed: [],
             wto: '',
             registers: {
-                R0: 0, R1: 0, R2: 0, R3: 0,
-                R4: 0, R5: 0, R6: 0, R7: 0,
-                R8: 0, R9: 0, R10: 0, R11: 0,
-                R12: 0, R13: 0, R14: 0, R15: 0,
+                R0: 0n, R1: 0n, R2: 0n, R3: 0n,
+                R4: 0n, R5: 0n, R6: 0n, R7: 0n,
+                R8: 0n, R9: 0n, R10: 0n, R11: 0n,
+                R12: 0n, R13: 0n, R14: 0n, R15: 0n,
             },
             memory: new Memory(),
             DClist: [],
@@ -72,7 +72,7 @@ const useMachineStore = create<MachineStore>((_set, get) => {
         updateRegister: setter((state, reg, value) => {
             let register = `R${reg}` as RegisterName;
             console.log('Writing ', value, ' to ', register);
-            state.machine.registers[register] = value;
+            state.machine.registers[register] = BigInt(value);
         }),
 
         updateFromExtension: setter((state, newMachine) => {
@@ -89,14 +89,14 @@ const useMachineStore = create<MachineStore>((_set, get) => {
             state.running = true;
             VsCodeApi.postMessage({
                 type: 'run-interpreter',
-                machineState: get().machine,
+                machineState: serializeMachine(get().machine),
             });
         }),
 
         runInterpreterSBS: () => {
             VsCodeApi.postMessage({
                 type: 'run-interpreter-sbs',
-                machineState: get().machine,
+                machineState: serializeMachine(get().machine),
             });
         },
 
@@ -104,8 +104,6 @@ const useMachineStore = create<MachineStore>((_set, get) => {
             state.running = false;
             VsCodeApi.postMessage({
                 type: 'reset-machine-state',
-                machineState: get().machine
-                
             });
             
         }),

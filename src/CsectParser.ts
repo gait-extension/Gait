@@ -59,7 +59,8 @@ export function csectParser(preCode: string[], codeSegment: string[], machineSta
             rc = loadDSECTOffset(parsedGroups.op1, parsedGroups.op2 as RegisterName, machineState);
             if(rc === 1){
                 // Store current line in register
-                machineState.registers[parsedGroups.op2 as RegisterName] = j;
+                machineState.registers[parsedGroups.op2 as RegisterName] = BigInt(j);
+                
             } else if (rc === -1){
                 inError = 1;
                 errorLine = j+1;
@@ -365,7 +366,7 @@ function loadDSECTOffset(dsectName: string, register: RegisterName, machine: IMa
     for(let i = 0; i < machine.dsectParsed.length; i++){
         dsectEntry = machine.dsectParsed[i].find(ent => (ent.DStype === 'name field' && ent.Name === dsectName));
         if(dsectEntry !== undefined){
-            machine.registers[register] = dsectEntry.offset;
+            machine.registers[register] = BigInt(dsectEntry.offset);
             dsectEntryFound = 1;
         }
     }

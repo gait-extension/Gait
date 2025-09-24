@@ -1,12 +1,11 @@
 import * as vscode from 'vscode';
-import IMachineState from './IMachineState';
+import IMachineState, { deserializeMachine, serializeMachine } from './IMachineState';
 import { dsect_parser } from './DsectParser';
 import Memory from './Memory';
 import { csectParser } from './CsectParser';
 import { execute } from './execute';
 import { DCinterface } from "./ParserInterfaces";
 import { off } from 'process';
-
 
 export default class AsmViewProvider implements vscode.WebviewViewProvider {
 
@@ -20,28 +19,28 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
         this.running = false;
         this.machineState = {
             registers: {
-                R0: 0,
-                R1: 0,
-                R2: 0,
-                R3: 0,
-                R4: 0,
-                R5: 0,
-                R6: 0,
-                R7: 0,
-                R8: 0,
-                R9: 0,
-                R10: 0,
-                R11: 0,
-                R12: 0,
-                R13: 0,
-                R14: 0,
-                R15: 0,
+                R0: 0n,
+                R1: 0n,
+                R2: 0n,
+                R3: 0n,
+                R4: 0n,
+                R5: 0n,
+                R6: 0n,
+                R7: 0n,
+                R8: 0n,
+                R9: 0n,
+                R10: 0n,
+                R11: 0n,
+                R12: 0n,
+                R13: 0n,
+                R14: 0n,
+                R15: 0n,
             },
             psw: 0,
             pswStored: 0,
             wto: '',
             rawCode: '',
-            statusBits: 0,
+            conditionCode: 0,
             memory: new Memory(),
             parsedCode: [],
             dsectParsed: [],
@@ -73,45 +72,34 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
 			switch (data.type) {
 				case 'run-interpreter':
 					{
-                        this.machineState = data.machineState;
-                        let newMem = new Memory();
-                        let ref = data.machineState.memory;
-                        newMem.memory = ref.memory;
-                        newMem.nextAddress = ref.nextAddress;
-                        this.machineState.memory = newMem;
+                        this.machineState = deserializeMachine(data.machineState);
                         this.runInterpreter();
 						break;
 					}
                 case 'run-interpreter-sbs':
                     {
-                        this.machineState = data.machineState;
-                        let newMem = new Memory();
-                        let ref = data.machineState.memory;
-                        newMem.memory = ref.memory;
-                        newMem.nextAddress = ref.nextAddress;
-                        this.machineState.memory = newMem;
+                        this.machineState = deserializeMachine(data.machineState);
                         this.runInterpreterSBS();
                         break;
                     }
                 case 'reset-machine-state':
                     {
                         //Initilize registers to zero
-                        this.machineState.registers.R0 = 0;
-                        this.machineState.registers.R1 = 0;
-                        this.machineState.registers.R2 = 0;
-                        this.machineState.registers.R3 = 0;
-                        this.machineState.registers.R4 = 0;
-                        this.machineState.registers.R5 = 0;
-                        this.machineState.registers.R6 = 0;
-                        this.machineState.registers.R7 = 0;
-                        this.machineState.registers.R8 = 0;
-                        this.machineState.registers.R9 = 0;
-                        this.machineState.registers.R10 = 0;
-                        this.machineState.registers.R11 = 0;
-                        this.machineState.registers.R12 = 0;
-                        this.machineState.registers.R13 = 0;
-                        this.machineState.registers.R14 = 0;
-                        this.machineState.registers.R15 = 0;
+                        this.machineState.registers.R0 = 0n;
+                        this.machineState.registers.R1 = 0n;
+                        this.machineState.registers.R2 = 0n;
+                        this.machineState.registers.R3 = 0n;
+                        this.machineState.registers.R4 = 0n;
+                        this.machineState.registers.R5 = 0n;
+                        this.machineState.registers.R6 = 0n;
+                        this.machineState.registers.R8 = 0n;
+                        this.machineState.registers.R9 = 0n;
+                        this.machineState.registers.R10 = 0n;
+                        this.machineState.registers.R11 = 0n;
+                        this.machineState.registers.R12 = 0n;
+                        this.machineState.registers.R13 = 0n;
+                        this.machineState.registers.R14 = 0n;
+                        this.machineState.registers.R15 = 0n;
 
 
                         this.machineState.psw = 0;  //Reset the psw.
@@ -122,7 +110,7 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
 
                         this.machineState.rawCode = '';    //Initlaize rawCode with empty string to reset.
 
-                        this.machineState.statusBits = 0;   //Reset the condition code.
+                        this.machineState.conditionCode = 0;   //Reset the condition code.
 
                         let newMem = new Memory();  //Object acting as new memory allocation.
 
@@ -160,12 +148,12 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
             this.displayError(e as Error);
         }
         console.log(this.machineState);
-        this._view?.webview.postMessage({ type: 'vm-run-update', machineState: this.machineState});
+        this.updateUI();
         console.log(codePlaintext);
 
         if (this._view) {
             this._view.show?.(true); // `show` is not implemented in 1.49 but is for 1.50 insiders
-            this._view.webview.postMessage({ type: 'vm-run-update', machineState: this.machineState});
+            this.updateUI();
         }
     }
     
@@ -179,7 +167,7 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
 
             try {
                 ranInstruction = execute(this.machineState);
-                this._view?.webview.postMessage({ type: 'vm-run-update', machineState: this.machineState});
+                this.updateUI();
                 // yield to any processes waiting to execute
                 // awaiting a promise puts us at the back of the event loop until the promise resolves
                 // setImmediate schedules a callback (the resolve of the promise) to run after all waiting IO callbacks have been processed
@@ -198,7 +186,7 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
         this.machineState.psw = 0;
         // Once done, this updates the UI
         this._view?.show?.(true);
-        this._view?.webview.postMessage({ type: 'vm-termination', machineState: this.machineState});
+        this._view?.webview.postMessage({ type: 'vm-termination', machineState: serializeMachine(this.machineState)});
     }
 
 
@@ -216,7 +204,12 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
 
         // Once done, this updates the UI
         this._view?.show?.(true);
-        this._view?.webview.postMessage({ type: 'vm-run-update', machineState: this.machineState});
+        this.updateUI();
+    }
+
+    public updateUI() {
+        let state = serializeMachine(this.machineState);
+        this._view?.webview.postMessage({ type: 'vm-run-update', machineState: state});
     }
 
     public displayError(e: Error) {
@@ -233,8 +226,7 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
 
         //Once done, update the UI
         this._view?.show?.(true);
-        this._view?.webview.postMessage({ type: 'vm-run-update', machineState: this.machineState});
-
+        this.updateUI();
     }
 
     public interpret_dsect() {
@@ -383,7 +375,7 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
 
         if (this._view) {
             this._view.show?.(true); // `show` is not implemented in 1.49 but is for 1.50 insiders
-            this._view.webview.postMessage({ type: 'vm-run-update', machineState: this.machineState});
+            this.updateUI();
         }
     }
 

@@ -3,7 +3,7 @@ import './App.css';
 import { once } from './utils';
 import useMachineStore from './MachineStore';
 import ExecuteControls from './ExecuteControls';
-import { RegisterName } from '../../src/IMachineState';
+import IMachineState, { deserializeMachine, RegisterName, RegisterNames } from '../../src/IMachineState';
 import { DSinterface } from '../../src/ParserInterfaces';
 import Memory, { IMemoryBank } from '../../src/Memory';
 
@@ -13,11 +13,11 @@ export function App() {
     once(() => {
         window.addEventListener('message', event => {
             const message = event.data; // The json data that the extension sent
+
             switch (message.type) {
                 case 'vm-run-update':
                     {
-                        console.log(message.machineState);
-                        updateFromExtension(message.machineState);
+                        updateFromExtension(deserializeMachine(message.machineState));
                         break;
                     }
                 case 'vm-new-wto':
@@ -27,7 +27,7 @@ export function App() {
                     }
                 case 'vm-termination':
                     {
-                        stopFromExtension(message.machineState);
+                        stopFromExtension(deserializeMachine(message.machineState));
                         break;
                     }
             }
@@ -172,7 +172,7 @@ function DsectField(props: {base: number, field: DSinterface, mem: Memory}) {
         let len = props.field.bytelength;
         let base = props.base + props.field.offset;
         for (let i=0; i<len; i++) {
-            let byte = props.mem.readByte(base + i);
+            let byte = Number(props.mem.readByte(base + i));
             if (byte === 0) break;
             value = value.concat(String.fromCharCode(byte));
         }
