@@ -118,9 +118,9 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
 
                         this.machineState.pswStored = 0;    //Clear the data out of the psw.
 
-                        this.machineState.wto = ' ';    //Initlize wto with empty string to reset.
+                        this.machineState.wto = '';    //Initlize wto with empty string to reset.
 
-                        this.machineState.rawCode = ' ';    //Initlaize rawCode with empty string to reset.
+                        this.machineState.rawCode = '';    //Initlaize rawCode with empty string to reset.
 
                         this.machineState.statusBits = 0;   //Reset the condition code.
 
