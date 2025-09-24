@@ -25,6 +25,10 @@ const myDecorationType = vscode.window.createTextEditorDecorationType({
 let comment = 0;
 let range = new vscode.Range(comment, 0, comment, 72);
 export function execute(machine: IMachineState): boolean {
+    if (machine.psw === machine.parsedCode.length) {
+        return false;
+    }
+
     if(machine.psw === 0){
         comment = 0;
     } 
@@ -33,11 +37,6 @@ export function execute(machine: IMachineState): boolean {
     let op2: Operand = ops[1] || {baseReg: 0};
     let instr = machine.parsedCode[machine.psw].codeLine.operation;
     let alu = new ALU(machine);
-
-    if (machine.psw === machine.parsedCode.length) {
-        return false;
-    }
-
     machine.didJump = false;
 
     
@@ -81,7 +80,7 @@ export function execute(machine: IMachineState): boolean {
         range = new vscode.Range(selectionstart+machine.psw+comment, 0, selectionstart+machine.psw+comment, 72);
         // range = new vscode.Range(selectionstart+machine.psw+comment, 0, selectionstart+machine.psw+comment, 72);
         let line = editor.document.getText(range);
-        console.log("code line: " + line);
+        // console.log("code line: " + line);
         while(line.startsWith("*")){
             comment++;
             range = new vscode.Range(selectionstart+machine.psw+comment, 0, selectionstart+machine.psw+comment, 72);
@@ -95,17 +94,14 @@ export function execute(machine: IMachineState): boolean {
 
 
     if (instr === "MVC") {
-        let length = op1.length;
+        let length;
+        if(op1.length > op2.length) {
+            length = op2.length;
+        } else {
+            length = op1.length;
+        }
         let toAddr = baseDisplacement(machine, op1);
 
-        let length1 = op[0].length ?? 1;
-        let length2 = op[1].length ?? 1;
-        let length;
-        if(length1 > length2) {
-            length = length2;
-        } else {
-            length = length1;
-        }
         if (op2.operandType === 'inline-const-str') {
             for (let i = 0; i < length; i++) {
                 let char = op2.constStr?.codePointAt(i) || 0;
