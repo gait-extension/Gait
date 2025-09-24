@@ -88,8 +88,8 @@ function MemorySection() {
     const formatRawCodeWithArrow = (raw?: string, psw?: number) => {
         if (!raw) return '';
         const lines = raw.split('\n');
-        if (psw < lines.length) {
-            let temp_psw = psw;
+        if (psw! < lines.length) {
+            let temp_psw = psw!;
             
             while(machine.parsedCode[temp_psw].spec.format.formatName === 'Dummy') {
                 temp_psw = temp_psw + 1;
@@ -109,7 +109,7 @@ function MemorySection() {
         <div className="gridcontainer">
             <div className="griditem">
                 <button onClick={() => setTab2(tab2 === 'Code' ? 'WTO' : 'Code')}>{tab2 === 'Code' ? 'Switch to WTO' : 'Switch to Code'}</button>
-                <TextView label={tab2} text={displayText}/>                
+                <TextView label={tab2} text={displayText!}/>                
             </div>
             <div className="griditem">
                 <div style={{height:'20px'}}>
