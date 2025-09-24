@@ -127,12 +127,10 @@ export function csectParser(preCode: string[], codeSegment: string[], machineSta
         if(thisInstruction.mnemonic === ""){
             inError = 1;
             errorLine = i+1;
-            //TODO: Rework to get better error message output
             showError(new Error(`Unsupported instruction '${parsedGroups.instr}' used on line ${errorLine}.`));
         }
         // Code is valid instruction, now check operands
         if(thisInstruction.format.operandTypes.length !== currOperandCount){
-            //TODO: Rework to get better error message output
             inError = 1;
             errorLine = i+1;
             showError(new Error(`Instruction '${parsedGroups.instr}' requires ${thisInstruction.format.operandTypes.length} operands, but ${currOperandCount} were used.`));
@@ -165,6 +163,7 @@ export function csectParser(preCode: string[], codeSegment: string[], machineSta
             operandString = parsedGroups.op1;
         }
         let thisCodeLine: CodeLine = {
+            lineNum: i,
             label: parsedGroups.label,
             operation: parsedGroups.instr,
             operands: operandString,
