@@ -85,11 +85,31 @@ function MemorySection() {
     const [tab2, setTab2] = useState<string>('Code');
     const { machine } = useMachineStore();
 
+    const formatRawCodeWithArrow = (raw?: string, psw?: number) => {
+        if (!raw) return '';
+        const lines = raw.split('\n');
+        if (psw < lines.length) {
+            let temp_psw = psw;
+            
+            while(machine.parsedCode[temp_psw].spec.format.formatName === 'Dummy') {
+                temp_psw = temp_psw + 1;
+            }
+            if(temp_psw !== 0)
+                lines[machine.parsedCode[temp_psw-1].codeLine.lineNum] = '-> ' +  lines[machine.parsedCode[temp_psw-1].codeLine.lineNum]
+            else
+                lines[machine.parsedCode[temp_psw].codeLine.lineNum] = '-> ' +  lines[machine.parsedCode[temp_psw].codeLine.lineNum]
+            
+        return lines.join('\n');
+    };
+    }
+
+    const displayText = tab2 === 'Code' ? formatRawCodeWithArrow(machine?.rawCode, machine?.psw) : (machine?.wto ?? '');
+
     return (
         <div className="gridcontainer">
             <div className="griditem">
                 <button onClick={() => setTab2(tab2 === 'Code' ? 'WTO' : 'Code')}>{tab2 === 'Code' ? 'Switch to WTO' : 'Switch to Code'}</button>
-                <TextView label={tab2} text={tab2 === 'Code' ? machine.rawCode : machine.wto}/>
+                <TextView label={tab2} text={displayText}/>                
             </div>
             <div className="griditem">
                 <div style={{height:'20px'}}>
