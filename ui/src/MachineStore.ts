@@ -2,7 +2,6 @@ import { create } from "zustand";
 import IMachineState, { RegisterName, serializeMachine } from "../../src/IMachineState";
 import VsCodeApi from "./VsCodeApi";
 import { produce } from "immer";
-import _ from 'lodash';
 import Memory from '../../src/Memory';
 
 export interface MachineStore {

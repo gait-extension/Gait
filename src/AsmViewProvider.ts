@@ -205,7 +205,7 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
         let copy = deserializeMachine(serializeMachine(this.machineState)); // create copy of machine
         try {
             execute(copy);
-        } catch (e) {console.log('Error simulating jump', e)}
+        } catch (e) {console.log('Error simulating jump', e);}
 
         this.machineState.willJump = copy.didJump;
         this.machineState.nextIsJump = copy.wasJump;
@@ -219,14 +219,14 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
     private jumpDecoration = vscode.window.createTextEditorDecorationType({
         after: {
             fontStyle: 'italic',
-            contentText: 'Branch'
+            contentText: ' Branch'
         }
     });
 
     private noJumpDecoration = vscode.window.createTextEditorDecorationType({
         after: {
             fontStyle: 'italic',
-            contentText: 'No Branch'
+            contentText: ' No Branch'
         }
     });
 
@@ -237,7 +237,7 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
 
         const editor = vscode.window.activeTextEditor;
         if (!editor) return;
-        
+
         editor.setDecorations(this.myDecorationType, []); // clear existing decorations
         editor.setDecorations(this.jumpDecoration, []);
         editor.setDecorations(this.noJumpDecoration, []);
@@ -247,6 +247,7 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
 
         let range = new vscode.Range(nextInstr.codeLine.lineNum, 0, nextInstr.codeLine.lineNum, 72);
         editor.setDecorations(this.myDecorationType, [range]);
+        editor.revealRange(range, vscode.TextEditorRevealType.InCenterIfOutsideViewport);
 
         if (this.machineState.willJump) {
             editor.setDecorations(this.jumpDecoration, [range]);
