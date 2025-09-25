@@ -7,6 +7,38 @@ import { execute } from './execute';
 import { DCinterface } from "./ParserInterfaces";
 import { off } from 'process';
 
+function blankMachine(): IMachineState {
+    return {
+        registers: {
+            R0: 0n,
+            R1: 0n,
+            R2: 0n,
+            R3: 0n,
+            R4: 0n,
+            R5: 0n,
+            R6: 0n,
+            R7: 0n,
+            R8: 0n,
+            R9: 0n,
+            R10: 0n,
+            R11: 0n,
+            R12: 0n,
+            R13: 0n,
+            R14: 0n,
+            R15: 0n,
+        },
+        psw: 0,
+        pswStored: 0,
+        wto: '',
+        rawCode: '',
+        conditionCode: 0,
+        memory: new Memory(),
+        parsedCode: [],
+        dsectParsed: [],
+        DClist: [],
+    };
+}
+
 export default class AsmViewProvider implements vscode.WebviewViewProvider {
 
     public static readonly viewType = 'hlasmview';
@@ -21,35 +53,7 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
         this.running = false;
         this.startLine = 0;
         this.endLine = 0;
-        this.machineState = {
-            registers: {
-                R0: 0n,
-                R1: 0n,
-                R2: 0n,
-                R3: 0n,
-                R4: 0n,
-                R5: 0n,
-                R6: 0n,
-                R7: 0n,
-                R8: 0n,
-                R9: 0n,
-                R10: 0n,
-                R11: 0n,
-                R12: 0n,
-                R13: 0n,
-                R14: 0n,
-                R15: 0n,
-            },
-            psw: 0,
-            pswStored: 0,
-            wto: '',
-            rawCode: '',
-            conditionCode: 0,
-            memory: new Memory(),
-            parsedCode: [],
-            dsectParsed: [],
-            DClist: [],
-        };
+        this.machineState = blankMachine();
     }
 
     public resolveWebviewView(
@@ -89,50 +93,13 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
                 case 'reset-machine-state':
                     {
                         //Initilize registers to zero
-                        this.machineState.registers.R0 = 0n;
-                        this.machineState.registers.R1 = 0n;
-                        this.machineState.registers.R2 = 0n;
-                        this.machineState.registers.R3 = 0n;
-                        this.machineState.registers.R4 = 0n;
-                        this.machineState.registers.R5 = 0n;
-                        this.machineState.registers.R6 = 0n;
-                        this.machineState.registers.R8 = 0n;
-                        this.machineState.registers.R9 = 0n;
-                        this.machineState.registers.R10 = 0n;
-                        this.machineState.registers.R11 = 0n;
-                        this.machineState.registers.R12 = 0n;
-                        this.machineState.registers.R13 = 0n;
-                        this.machineState.registers.R14 = 0n;
-                        this.machineState.registers.R15 = 0n;
-
-
-                        this.machineState.psw = 0;  //Reset the psw.
-
-                        this.machineState.pswStored = 0;    //Clear the data out of the psw.
-
-                        this.machineState.wto = '';    //Initlize wto with empty string to reset.
-
-                        this.machineState.rawCode = '';    //Initlaize rawCode with empty string to reset.
-
-                        this.machineState.conditionCode = 0;   //Reset the condition code.
-
-                        let newMem = new Memory();  //Object acting as new memory allocation.
-
-                        this.machineState.memory = newMem; //Reset the memory by initilizing
-                                                           //current memory state with object
-                                                           //containing new memory allocation.
-
-                        this.machineState.parsedCode.splice(0, this.machineState.parsedCode.length); //Clear the allocated instructions within the CSECT.
-
-                        this.machineState.dsectParsed.splice(0, this.machineState.dsectParsed.length); //Clear the allocated labeles within the DSECT.
-
+                        this.machineState = blankMachine();
                         this.startLine = 0;
                         this.endLine = 0;
                         this.updateUI();
-                        
                         break;
-
                     }
+                    
                 case 'stop-interpreter':
                     {
                         this.running = false;
@@ -159,19 +126,15 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
         console.log(this.machineState);
         this.updateUI();
         console.log(codePlaintext);
-
-        if (this._view) {
-            this._view.show?.(true); // `show` is not implemented in 1.49 but is for 1.50 insiders
-            this.updateUI();
-        }
     }
     
     //runner for when run button pressed
     public async runInterpreter() {
-        let ranInstruction = true;
+        let ranInstruction = true, abend = false;
         this.running = true;
+        this.machineState.willJump = false;
 
-        while (this.running && ranInstruction) {
+        while (this.running && ranInstruction && !abend) {
             let wtoLen = this.machineState.wto.length;
 
             try {
@@ -184,18 +147,24 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
 
             } catch (e) {
                 this.displayError(e as Error);
-                ranInstruction = false;
+                abend = true;
             }
             
             if (this.machineState.wto.length !== wtoLen) {
                 this._view?.webview.postMessage({type: 'vm-new-wto', wto: this.machineState.wto});
             }
         }
+
         this.running = false;
         this.machineState.psw = 0;
         // Once done, this updates the UI
-        this._view?.show?.(true);
-        this._view?.webview.postMessage({ type: 'vm-termination', machineState: serializeMachine(this.machineState)});
+        if (abend) {
+            this._view?.show?.(true);
+            this._view?.webview.postMessage({ type: 'vm-termination', machineState: serializeMachine(this.machineState)});
+        } else {
+            this.checkForNextBranch();
+            this.updateUI();
+        }
     }
 
 
@@ -205,15 +174,25 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
         try {
             let ranInstruction = execute(this.machineState);
             if(!ranInstruction) this.machineState.psw = 0;
+            this.checkForNextBranch();
         } catch (e) {
             this.displayError(e as Error);
         }
         
-        
-
         // Once done, this updates the UI
-        this._view?.show?.(true);
         this.updateUI();
+    }
+
+    // Check if the next instruction will branch
+    private checkForNextBranch() {
+        // quick and dirty, probably pretty expensive, so we should only do it when running SBS
+        let copy = deserializeMachine(serializeMachine(this.machineState)); // create copy of machine
+        try {
+            execute(copy);
+        } catch (e) {console.log('Error simulating jump', e)}
+
+        this.machineState.willJump = copy.didJump;
+        this.machineState.nextIsJump = copy.wasJump;
     }
 
     private myDecorationType = vscode.window.createTextEditorDecorationType({
@@ -221,18 +200,43 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
         color: 'rgb(0, 152, 255)', // Black text color
     });
 
+    private jumpDecoration = vscode.window.createTextEditorDecorationType({
+        after: {
+            fontStyle: 'italic',
+            contentText: 'Branch'
+        }
+    });
+
+    private noJumpDecoration = vscode.window.createTextEditorDecorationType({
+        after: {
+            fontStyle: 'italic',
+            contentText: 'No Branch'
+        }
+    });
+
     public updateUI() {
         let state = serializeMachine(this.machineState);
+        this._view?.show?.(true);
         this._view?.webview.postMessage({ type: 'vm-run-update', machineState: state});
 
         const editor = vscode.window.activeTextEditor;
         if (!editor) return;
         
+        editor.setDecorations(this.myDecorationType, []); // clear existing decorations
+        editor.setDecorations(this.jumpDecoration, []);
+        editor.setDecorations(this.noJumpDecoration, []);
+
         let nextInstr = nextInstruction(this.machineState);
         if (!nextInstr) return;
 
         let range = new vscode.Range(nextInstr.codeLine.lineNum, 0, nextInstr.codeLine.lineNum, 72);
         editor.setDecorations(this.myDecorationType, [range]);
+
+        if (this.machineState.willJump) {
+            editor.setDecorations(this.jumpDecoration, [range]);
+        } else if (this.machineState.nextIsJump) {
+            editor.setDecorations(this.noJumpDecoration, [range]);
+        }
     }
 
     public displayError(e: Error) {
@@ -387,11 +391,7 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
             i++;
         }
 
-
-        if (this._view) {
-            this._view.show?.(true); // `show` is not implemented in 1.49 but is for 1.50 insiders
-            this.updateUI();
-        }
+        this.updateUI();
     }
 
     private async _getHtmlForWebview(webview: vscode.Webview) {

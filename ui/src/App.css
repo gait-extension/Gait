@@ -54,6 +54,7 @@ button {
 }
 .griditem{
   padding: 20px;
+  width: 45%;
 }
 .emptybg{
   width: 650px;
@@ -64,4 +65,14 @@ button {
   background-color: rgb(86, 86, 86);
   border-radius: 0px 0px 0px 25px;
   z-index: -1;
+}
+
+code {
+    font-family: monospace;
+    color: wheat;
+    background-color: #444;
+}
+
+td {
+    margin-left: 10px;
 }

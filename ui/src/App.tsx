@@ -71,8 +71,10 @@ function CodeSection() {
             </div>
             <div className="griditem">
                 <ExecuteControls/>
-                <div>Next Instruction: <code>{nextInstr?.codeLine.rawCode || 'None'}</code></div>
-                <div>PSW: <code>{machine?.psw}</code></div>
+                <div style={{paddingLeft: 20}}>Next Instruction: <code>{nextInstr?.codeLine.rawCode || 'None'}</code></div>
+                <div style={{paddingLeft: 20}}>PSW: <code>{machine?.psw}</code></div>
+                <div style={{paddingLeft: 20}}>Condition Code: <code>{machine?.conditionCode}</code></div>
+                <div style={{paddingLeft: 20}}>Will Branch: <code>{(machine.willJump) ? 'Yes' : 'No'}</code></div>
             </div>
             
             <div className="griditem">
@@ -101,7 +103,7 @@ function MemorySection() {
     const displayText = tab2 === 'Code' ? formatRawCodeWithArrow(machine.rawCode) : (machine.wto ?? '');
 
     return (
-        <div className="gridcontainer">
+        <div className="flexcontainer">
             <div className="griditem">
                 <button onClick={() => setTab2(tab2 === 'Code' ? 'WTO' : 'Code')}>{tab2 === 'Code' ? 'Switch to WTO' : 'Switch to Code'}</button>
                 <TextView label={tab2} text={displayText!}/>                

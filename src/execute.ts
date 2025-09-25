@@ -58,6 +58,7 @@ export function execute(machine: IMachineState): boolean {
     let instr = machine.parsedCode[machine.psw].codeLine.operation;
     let alu = new ALU(machine);
     machine.didJump = false;
+    machine.wasJump = false;
 
     if (instr === "MVC") {
         let length;
@@ -149,8 +150,8 @@ export function execute(machine: IMachineState): boolean {
         jump(machine, op1.constStr!, JumpCond.Always);
 
     } else if (instr === "BR") {
-        machine.psw = Number(machine.registers[op1.baseReg]);
-        machine.didJump = true;
+        let jumpTo = Number(machine.registers[op1.baseReg]);
+        jump(machine, jumpTo, JumpCond.Always);
 
     } else if (instr === "BAS") {
         machine.registers[op1.baseReg] = BigInt(machine.psw + 1);
@@ -327,6 +328,8 @@ export function execute(machine: IMachineState): boolean {
 
         // Set PSW to target address
         machine.psw = targetAddress;
+        machine.didJump = true;
+        machine.wasJump = true;
 
     } else if (instr === "CLC") {
         // Calculate addresses (base + displacement for both operands)
@@ -366,6 +369,7 @@ export function execute(machine: IMachineState): boolean {
         // Get the count register and branch address register
         let count = machine.registers[op1.baseReg];
         let branchReg = op2.baseReg;
+        machine.wasJump = true;
 
         // Decrement the count register
         count = alu.doOperation(ALUOp.SUB, count, 1n, {setCC: false, signed: false});
@@ -402,6 +406,8 @@ export function execute(machine: IMachineState): boolean {
 
         // 4. Perform the branch by updating PSW
         machine.psw = Number(branchTarget);
+        machine.wasJump = true;
+        machine.didJump = true;
 
         // Optional: Handle special string if needed for debugging
         if (op1.constStr) {
@@ -448,10 +454,12 @@ export function execute(machine: IMachineState): boolean {
 
 function jump(machine: IMachineState, to: number | string, condition: JumpCond): void {
     const mask = 1 << (3 - machine.conditionCode);
+    machine.wasJump = true;
     // no jump occurred
     if ((mask & condition) === 0) return;
 
     if (typeof to === 'number') {
+        machine.didJump = true;
         machine.psw = to;
         return;
     }
