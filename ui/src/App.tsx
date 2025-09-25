@@ -3,7 +3,7 @@ import './App.css';
 import { once } from './utils';
 import useMachineStore from './MachineStore';
 import ExecuteControls from './ExecuteControls';
-import IMachineState, { deserializeMachine, RegisterName, RegisterNames } from '../../src/IMachineState';
+import IMachineState, { deserializeMachine, nextInstruction, RegisterName, RegisterNames } from '../../src/IMachineState';
 import { DSinterface } from '../../src/ParserInterfaces';
 import Memory, { IMemoryBank } from '../../src/Memory';
 
@@ -62,10 +62,7 @@ function RunScreen() {
 
 function CodeSection() {
     let {machine} = useMachineStore();
-    let nextInstr = machine?.parsedCode[machine.psw];
-    if (nextInstr?.codeLine.operation === "DS") {
-        nextInstr = machine?.parsedCode[machine.psw+1];
-    }
+    let nextInstr = nextInstruction(machine);
 
     return (
         <div className="flexcontainer">
@@ -90,26 +87,18 @@ function MemorySection() {
     const [tab2, setTab2] = useState<string>('Code');
     const { machine } = useMachineStore();
 
-    const formatRawCodeWithArrow = (raw: string, psw: number) => {
+    const formatRawCodeWithArrow = (raw: string) => {
         if (!raw) return '';
         const lines = raw.split('\n');
-        if (psw < machine.parsedCode.length) {
-            let temp_psw = psw;
-            
-            while(machine.parsedCode[temp_psw].spec.format.formatName === 'Dummy') {
-                if (++temp_psw >= machine.parsedCode.length) return '';
-            }
-            
-            if(temp_psw !== 0)
-                lines[machine.parsedCode[temp_psw-1].codeLine.lineNum] = '-> ' +  lines[machine.parsedCode[temp_psw-1].codeLine.lineNum]
-            else
-                lines[machine.parsedCode[temp_psw].codeLine.lineNum] = '-> ' +  lines[machine.parsedCode[temp_psw].codeLine.lineNum]
-            
+        let nextInstr = nextInstruction(machine);
+        if (nextInstr) {
+            lines[nextInstr.codeLine.relativeLine] = '-> ' + lines[nextInstr.codeLine.relativeLine];
+        }
+  
         return lines.join('\n');
-    };
     }
 
-    const displayText = tab2 === 'Code' ? formatRawCodeWithArrow(machine.rawCode, machine.psw) : (machine.wto ?? '');
+    const displayText = tab2 === 'Code' ? formatRawCodeWithArrow(machine.rawCode) : (machine.wto ?? '');
 
     return (
         <div className="gridcontainer">

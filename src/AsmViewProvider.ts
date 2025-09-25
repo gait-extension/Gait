@@ -1,5 +1,5 @@
 import * as vscode from 'vscode';
-import IMachineState, { deserializeMachine, serializeMachine } from './IMachineState';
+import IMachineState, { deserializeMachine, nextInstruction, serializeMachine } from './IMachineState';
 import { dsect_parser } from './DsectParser';
 import Memory from './Memory';
 import { csectParser } from './CsectParser';
@@ -14,9 +14,13 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
     private _view?: vscode.WebviewView;
     machineState: IMachineState;
     private running: boolean;
+    private startLine: number;
+    private endLine: number;
 
     constructor(private readonly _extensionUri: vscode.Uri) { 
         this.running = false;
+        this.startLine = 0;
+        this.endLine = 0;
         this.machineState = {
             registers: {
                 R0: 0n,
@@ -122,7 +126,9 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
 
                         this.machineState.dsectParsed.splice(0, this.machineState.dsectParsed.length); //Clear the allocated labeles within the DSECT.
 
-                        this.clearFunc(); //Call the function clearFunc to update the UI.
+                        this.startLine = 0;
+                        this.endLine = 0;
+                        this.updateUI();
                         
                         break;
 
@@ -139,11 +145,14 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
     //interpret function that pulls highlighted code and moves it to view/processing
     public interpret_code() {
         this.interpret_dsect();
-        let codePlaintext = highlighted_section();
+        let [codePlaintext, start, end] = highlighted_section();
         let preCodePlaintext = get_up_to_highlighted_code();
         this.machineState.rawCode = codePlaintext;
+        this.startLine = start;
+        this.endLine = end;
+
         try{
-            csectParser(preCodePlaintext.split("\n"), codePlaintext.split("\n"), this.machineState);
+            csectParser(preCodePlaintext.split("\n"), codePlaintext.split("\n"), this.machineState, start);
         } catch (e) {
             this.displayError(e as Error);
         }
@@ -207,9 +216,23 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
         this.updateUI();
     }
 
+    private myDecorationType = vscode.window.createTextEditorDecorationType({
+        backgroundColor: 'rgba(78, 78, 70, 0.3)', // Light yellow background
+        color: 'rgb(0, 152, 255)', // Black text color
+    });
+
     public updateUI() {
         let state = serializeMachine(this.machineState);
         this._view?.webview.postMessage({ type: 'vm-run-update', machineState: state});
+
+        const editor = vscode.window.activeTextEditor;
+        if (!editor) return;
+        
+        let nextInstr = nextInstruction(this.machineState);
+        if (!nextInstr) return;
+
+        let range = new vscode.Range(nextInstr.codeLine.lineNum, 0, nextInstr.codeLine.lineNum, 72);
+        editor.setDecorations(this.myDecorationType, [range]);
     }
 
     public displayError(e: Error) {
@@ -219,14 +242,6 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
         }; 
 
         vscode.window.showErrorMessage(e.message, opts);
-    }
-
-     //runner for when clear button pressed.
-    public clearFunc() {
-
-        //Once done, update the UI
-        this._view?.show?.(true);
-        this.updateUI();
     }
 
     public interpret_dsect() {
@@ -415,15 +430,16 @@ function get_up_to_highlighted_code(){
 }
 
 //gets section of code that user highlights and returns it as string
-function highlighted_section() {
+function highlighted_section(): [string, number, number] {
     const editor = vscode.window.activeTextEditor;
-    if (!editor) return '';
+    if (!editor) return ['', 0, 0];
     
     const selection = editor.selection;
     if (selection && !selection.isEmpty) {
         const selectionRange = new vscode.Range(selection.start.line, 0, selection.end.line, 72);
         const highlighted = editor.document.getText(selectionRange);
-        return highlighted;
+        return [highlighted, selection.start.line, selection.end.line];
     }
-    return '';
+
+    return ['', 0, 0];
 }

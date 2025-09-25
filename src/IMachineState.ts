@@ -11,6 +11,18 @@ export function nextRegister(reg: RegisterName): RegisterName {
     return RegisterNames[RegisterNames.indexOf(reg)+1];
 }
 
+export function nextInstruction(state: IMachineState) {
+    let nextInstr: Instruction;
+    let idx = state.psw;
+
+    do {
+        nextInstr = state.parsedCode[idx++];
+    } while (idx < state.parsedCode.length && nextInstr.spec.format.formatName === 'Dummy');
+
+    if (idx <= state.parsedCode.length) return nextInstr;
+    return null;
+}
+
 export function serializeMachine(state: IMachineState) {
     const replacer = (key: string, value: any) => {
         if (typeof value === 'bigint') {

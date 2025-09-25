@@ -11,7 +11,7 @@ import {    //Import the objects from ParserInterfaces
 } from '././ParserInterfaces';
 import IMachineState, { RegisterName } from './IMachineState'; //Import the registers and their names.
 
-export function csectParser(preCode: string[], codeSegment: string[], machineState: IMachineState){
+export function csectParser(preCode: string[], codeSegment: string[], machineState: IMachineState, startline: number){
     let inError = 0;
     let errorLine = 0;
     let inlineConsts: InlineConstEntry[] = [];
@@ -166,7 +166,8 @@ export function csectParser(preCode: string[], codeSegment: string[], machineSta
             operandString = parsedGroups.op1;
         }
         let thisCodeLine: CodeLine = {
-            lineNum: i,
+            relativeLine: i,
+            lineNum: i + startline,
             label: parsedGroups.label,
             operation: parsedGroups.instr,
             operands: operandString,
