@@ -3,6 +3,36 @@ import * as vscode from 'vscode';
 import { Operand } from "./ParserInterfaces";
 import ALU, { ALUOp } from "./ALU";
 
+enum JumpCond {
+    Always = 15,
+    Never = 0,
+    // After compare instruction
+    High = 2,
+    Low = 4,
+    Equal = 8,
+    NotHigh = 13,
+    NotLow = 11,
+    NotEqual = 7,
+    
+    // After arithmetic
+    Plus = 2,
+    Minus = 4,
+    Zero = 8,
+    Overflow = 1,
+    NotPlus = 13,
+    NotMinus = 11,
+    NotZero = 7,
+    NoOverflow = 14,
+
+    // After test under mask
+    Ones = 1,
+    Mixed = 4,
+    Zeros = 8,
+    NotOnes = 14,
+    NotMixed = 11,
+    NotZeros = 7,
+};
+
 function baseDisplacement(machine: IMachineState, op: Operand) {
     let base = (op.baseReg === 'R0') ? 0 : Number(machine.registers[op.baseReg]);
     let index = ((op.indexReg || 'R0') === 'R0') ? 0 : Number(machine.registers[op.indexReg]);
@@ -110,15 +140,13 @@ export function execute(machine: IMachineState): boolean {
         alu.doOperation(ALUOp.CMP, registerval1, registerval2);
 
     } else if (instr === "JZ") {
-        if (machine.conditionCode === 0)
-            jump(machine);
+        jump(machine, op1.constStr!, JumpCond.Zero);
 
     } else if (instr === "JNZ") {
-        if (machine.conditionCode !== 0)
-            jump(machine);
+        jump(machine, op1.constStr!, JumpCond.NotZero);
 
     } else if (instr === "J") {
-        jump(machine);
+        jump(machine, op1.constStr!, JumpCond.Always);
 
     } else if (instr === "BR") {
         machine.psw = Number(machine.registers[op1.baseReg]);
@@ -126,8 +154,7 @@ export function execute(machine: IMachineState): boolean {
 
     } else if (instr === "BAS") {
         machine.registers[op1.baseReg] = BigInt(machine.psw + 1);
-        op1.constStr = op2.constStr;
-        jump(machine);
+        jump(machine, op2.constStr!, JumpCond.Always);
 
     } else if (instr === "XR") {
         let v1 = machine.registers[op1.baseReg];
@@ -137,41 +164,24 @@ export function execute(machine: IMachineState): boolean {
         machine.registers[op1.baseReg] = result;
 
     } else if (instr === "A") {
-        let memval = 0n;
-        if (op2.operandType === "inline-const-num") {
-            memval = BigInt(op2.immediate);
-        } else {
-            let addr = baseDisplacement(machine, op2);
-            memval = machine.memory.readFullword(addr);
-        }
+        let addr = baseDisplacement(machine, op2);
+        let memval = machine.memory.readFullword(addr);
 
         let regval = machine.registers[op1.baseReg];
         let result = alu.doOperation(ALUOp.ADD, regval, memval);
         machine.registers[op1.baseReg] = result;
    
     } else if (instr === "S") {
-        let memval = 0n;
-        if (op2.operandType === "inline-const-num") {
-            memval = BigInt(op2.immediate);
-        } else {
-            let addr = baseDisplacement(machine, op2);
-            memval = machine.memory.readFullword(addr);
-        }
-
+        let addr = baseDisplacement(machine, op2);
+        let memval = machine.memory.readFullword(addr);
         let regval = machine.registers[op1.baseReg];
         let result = alu.doOperation(ALUOp.SUB, regval, memval);
         machine.registers[op1.baseReg] = result;
 
     } else if (instr === "M") {
-        let memval = 0n;
         checkEvenOddReg(op1.baseReg);
-
-        if (op2.operandType === "inline-const-num") {
-            memval = BigInt(op2.immediate);
-        } else {
-            let addr = baseDisplacement(machine, op2);
-            memval = machine.memory.readFullword(addr);
-        }
+        let addr = baseDisplacement(machine, op2);
+        let memval = machine.memory.readFullword(addr);
 
         let r1e = op1.baseReg;
         let r1o = nextRegister(op1.baseReg);
@@ -220,24 +230,8 @@ export function execute(machine: IMachineState): boolean {
         machine.registers[r1o] = quotient;
 
     } else if (instr === "BC") {
-        let conditionMask = op1.immediate || 0;   //First operand = condition mask
-        let targetAddress = 0;
-
-        //Calc target address (base reg + displacement)
-        if (op2.baseReg) {
-            targetAddress = baseDisplacement(machine, op2);
-        } else {
-            targetAddress = op2.displacement || 0;
-        }
-
-        //check if branch condition is met 
-        let shouldBranch = (conditionMask & (1 << (3 - machine.conditionCode))) !== 0;  // Changed === to !==
-        if (shouldBranch) {
-            //Branch: set psw to target address
-            machine.psw = targetAddress;
-        } else {
-            //No branch: continue to next instruction
-        }
+        let conditionMask = op1.immediate & 0xF;
+        jump(machine, op2.constStr!, conditionMask);
 
     } else if (instr === "LLC") {
         let byte = machine.memory.readByte(baseDisplacement(machine, op2));
@@ -356,21 +350,8 @@ export function execute(machine: IMachineState): boolean {
     } else if (instr === "BCR") {
         const mask = op1.immediate & 0xF; // 4-bit mask
         const targetRegister = op2.baseReg;
-        const targetAddress = machine.registers[targetRegister];
-
-        // Check if current CC matches mask (bitwise AND)
-        const shouldBranch = (mask & (1 << machine.conditionCode)) !== 0;
-
-        // Debug output
-        console.log(`BCR: CC=${machine.conditionCode}, Mask=${mask.toString(2).padStart(4, '0')}, ` +
-            `TargetReg=R${targetRegister}(${targetAddress}), Branch=${shouldBranch}`);
-
-        if (shouldBranch) {
-            if (targetAddress < 0 || targetAddress >= machine.parsedCode.length) {
-                throw new Error(`BCR: Invalid target address ${targetAddress}`);
-            }
-            machine.psw = Number(targetAddress);
-        }
+        const targetAddress = Number(machine.registers[targetRegister]);
+        jump(machine, targetAddress, mask);
 
     } else if (instr === "SLR") {
         // Get the values from both registers
@@ -394,6 +375,7 @@ export function execute(machine: IMachineState): boolean {
         if (count !== 0n) {
             // Branch: set PSW to the address in the branch register
             machine.psw = Number(machine.registers[branchReg]);
+            machine.didJump = true;
         }
 
     } else if (instr === "CLR") {
@@ -464,14 +446,24 @@ export function execute(machine: IMachineState): boolean {
 }
 
 
-function jump(machine: IMachineState): void {
+function jump(machine: IMachineState, to: number | string, condition: JumpCond): void {
+    const mask = 1 << (3 - machine.conditionCode);
+    // no jump occurred
+    if ((mask & condition) === 0) return;
+
+    if (typeof to === 'number') {
+        machine.psw = to;
+        return;
+    }
+
     let i = 0;
     let found = false;
-    console.log("Code Label looking for0: ", machine.parsedCode[machine.psw].operands[0].constStr);
+
+    console.log("Code Label looking for0: ", to);
     while (i < machine.parsedCode.length) {
         // if (machine.parsedCode[i].label === machine.parsedCode[machine.psw].label) {
         console.log("Code Label tested: ", machine.parsedCode[i].codeLine.label);
-        if (machine.parsedCode[i].codeLine.label === machine.parsedCode[machine.psw].operands[0].constStr) {
+        if (machine.parsedCode[i].codeLine.label === to) {
             machine.psw = i;
             found = true;
             break;
@@ -479,7 +471,7 @@ function jump(machine: IMachineState): void {
             i++;
     }
     if (!found){
-        throw new Error(`${machine.parsedCode[machine.psw].spec.mnemonic}: Code Label ${machine.parsedCode[machine.psw].operands[0].constStr} not found in selected section.`);
+        throw new Error(`${machine.parsedCode[machine.psw].spec.mnemonic}: Code Label ${to} not found in selected section.`);
     }
 
     machine.didJump = true;
