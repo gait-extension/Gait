@@ -27,7 +27,7 @@ export function App() {
                     }
                 case 'vm-termination':
                     {
-                        stopFromExtension(deserializeMachine(message.machineState));
+                        stopFromExtension();
                         break;
                     }
             }

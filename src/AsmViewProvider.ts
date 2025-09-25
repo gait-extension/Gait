@@ -133,9 +133,12 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
         let ranInstruction = true, abend = false;
         this.running = true;
         this.machineState.willJump = false;
+        let breakpoints: number[] = [];
 
         while (this.running && ranInstruction && !abend) {
             let wtoLen = this.machineState.wto.length;
+            const nextInstr = nextInstruction(this.machineState);
+            if (nextInstr && breakpoints.includes(nextInstr.codeLine.lineNum)) break;
 
             try {
                 ranInstruction = execute(this.machineState);
@@ -153,20 +156,33 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
             if (this.machineState.wto.length !== wtoLen) {
                 this._view?.webview.postMessage({type: 'vm-new-wto', wto: this.machineState.wto});
             }
+
+            // update breakpoints AFTER running, so that if a breakpoint is hit, and the user hits
+            // run again, the breakpointed instruction will be executed
+            breakpoints = this.getBreakpointLines();
         }
 
         this.running = false;
-        this.machineState.psw = 0;
+
         // Once done, this updates the UI
-        if (abend) {
-            this._view?.show?.(true);
-            this._view?.webview.postMessage({ type: 'vm-termination', machineState: serializeMachine(this.machineState)});
-        } else {
-            this.checkForNextBranch();
-            this.updateUI();
-        }
+        this.checkForNextBranch();
+        this.updateUI();
+        this._view?.webview.postMessage({ type: 'vm-termination'});
     }
 
+    public getBreakpointLines() {
+        const breakpoints = vscode.debug.breakpoints;
+        if (breakpoints.length === 0) return [];
+
+        let breakpointLines: number[] = [];
+        breakpoints.forEach((bp, index) => {
+            if (bp instanceof vscode.SourceBreakpoint && bp.enabled) {
+                breakpointLines.push(bp.location.range.start.line);
+            }
+        });
+
+        return breakpointLines;
+    }
 
     //runner for when step button pressed
     public runInterpreterSBS() {
