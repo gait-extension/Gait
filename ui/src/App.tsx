@@ -3,7 +3,7 @@ import './App.css';
 import { once } from './utils';
 import useMachineStore from './MachineStore';
 import ExecuteControls from './ExecuteControls';
-import IMachineState, { deserializeMachine, RegisterName, RegisterNames } from '../../src/IMachineState';
+import IMachineState, { deserializeMachine, nextInstruction, RegisterName, RegisterNames } from '../../src/IMachineState';
 import { DSinterface } from '../../src/ParserInterfaces';
 import Memory, { IMemoryBank } from '../../src/Memory';
 // import companyLogo from './FORGE-Icon.svg';
@@ -28,7 +28,7 @@ export function App() {
                     }
                 case 'vm-termination':
                     {
-                        stopFromExtension(deserializeMachine(message.machineState));
+                        stopFromExtension();
                         break;
                     }
             }
@@ -91,10 +91,7 @@ function RunScreen() {
 
 function CodeSection() {
     let {machine} = useMachineStore();
-    let nextInstr = machine?.parsedCode[machine.psw];
-    if (nextInstr?.codeLine.operation === "DS") {
-        nextInstr = machine?.parsedCode[machine.psw+1];
-    }
+    let nextInstr = nextInstruction(machine);
 
     return (
         <div className="flexcontainer">
@@ -103,8 +100,10 @@ function CodeSection() {
 
             <div className="griditem">
                 <ExecuteControls/>
-                <div>Next Instruction: <code>{nextInstr?.codeLine.rawCode || 'None'}</code></div>
-                <div>PSW: <code>{machine?.psw}</code></div>
+                <div style={{paddingLeft: 20}}>Next Instruction: <code>{nextInstr?.codeLine.rawCode || 'None'}</code></div>
+                <div style={{paddingLeft: 20}}>PSW: <code>{machine?.psw}</code></div>
+                <div style={{paddingLeft: 20}}>Condition Code: <code>{machine?.conditionCode}</code></div>
+                <div style={{paddingLeft: 20}}>Will Branch: <code>{(machine.willJump) ? 'Yes' : 'No'}</code></div>
             </div>
             
             <div className="griditem">
@@ -120,29 +119,21 @@ function MemorySection() {
     const [tab2, setTab2] = useState<string>('Code');
     const { machine } = useMachineStore();
 
-    const formatRawCodeWithArrow = (raw: string, psw: number) => {
+    const formatRawCodeWithArrow = (raw: string) => {
         if (!raw) return '';
         const lines = raw.split('\n');
-        if (psw < machine.parsedCode.length) {
-            let temp_psw = psw;
-            
-            while(machine.parsedCode[temp_psw].spec.format.formatName === 'Dummy') {
-                if (++temp_psw >= machine.parsedCode.length) return '';
-            }
-            
-            if(temp_psw !== 0)
-                lines[machine.parsedCode[temp_psw-1].codeLine.lineNum] = '-> ' +  lines[machine.parsedCode[temp_psw-1].codeLine.lineNum]
-            else
-                lines[machine.parsedCode[temp_psw].codeLine.lineNum] = '-> ' +  lines[machine.parsedCode[temp_psw].codeLine.lineNum]
-            
+        let nextInstr = nextInstruction(machine);
+        if (nextInstr) {
+            lines[nextInstr.codeLine.relativeLine] = '-> ' + lines[nextInstr.codeLine.relativeLine];
+        }
+  
         return lines.join('\n');
-    };
     }
 
-    const displayText = tab2 === 'Code' ? formatRawCodeWithArrow(machine.rawCode, machine.psw) : (machine.wto ?? '');
+    const displayText = tab2 === 'Code' ? formatRawCodeWithArrow(machine.rawCode) : (machine.wto ?? '');
 
     return (
-        <div className="gridcontainer">
+        <div className="flexcontainer">
             <div className="griditem">
                 <button onClick={() => setTab2(tab2 === 'Code' ? 'WTO' : 'Code')}>{tab2 === 'Code' ? 'Switch to WTO' : 'Switch to Code'}</button>
                 <TextView label={tab2} text={displayText!}/>                

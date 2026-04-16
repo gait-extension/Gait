@@ -2,7 +2,6 @@ import { create } from "zustand";
 import IMachineState, { RegisterName, serializeMachine } from "../../src/IMachineState";
 import VsCodeApi from "./VsCodeApi";
 import { produce } from "immer";
-import _ from 'lodash';
 import Memory from '../../src/Memory';
 
 export interface MachineStore {
@@ -10,7 +9,7 @@ export interface MachineStore {
     machine: IMachineState;
     running: boolean;
     updateFromExtension: (machine: IMachineState) => void;
-    stopFromExtension: (machine: IMachineState) => void;
+    stopFromExtension: () => void;
     updateRegister: (reg: number, value: number) => void;
     stopInterpreter: () => void;
     runInterpreter: () => void;
@@ -80,9 +79,8 @@ const useMachineStore = create<MachineStore>((_set, get) => {
             state.machine = newMachine;
         }),
 
-        stopFromExtension: setter((state, newMachine) => {
+        stopFromExtension: setter((state) => {
             state.running = false;
-            state.machine = newMachine;
         }),
 
         runInterpreter: setter((state) => {

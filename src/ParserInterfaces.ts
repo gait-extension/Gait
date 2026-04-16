@@ -6,7 +6,8 @@ import IMachineState, { RegisterName } from "./IMachineState";
  * Including lineNum might be nice as well
  */
 export interface CodeLine {
-    lineNum: number;
+    lineNum: number; 
+    relativeLine: number;
     label: string;
     operation: string;
     operands: string;
@@ -176,4 +177,13 @@ export interface DCinterface {
 export interface UsingEntry {
     dsectName: string;        //DSECT name to look at 
     usingReg: RegisterName;   //Register DSECT is USING
+}
+
+/**
+ * Simple interface for the inline constant tracking pre-memory allocation
+ */
+export interface InlineConstEntry {
+    constVal: string | number; //Value is either =C or =X,F,B
+    offset: number;
+    length: number;
 }

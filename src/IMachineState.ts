@@ -11,6 +11,18 @@ export function nextRegister(reg: RegisterName): RegisterName {
     return RegisterNames[RegisterNames.indexOf(reg)+1];
 }
 
+export function nextInstruction(state: IMachineState) {
+    let nextInstr: Instruction;
+    let idx = state.psw;
+
+    do {
+        nextInstr = state.parsedCode[idx++];
+    } while (idx < state.parsedCode.length && nextInstr.spec.format.formatName === 'Dummy');
+
+    if (idx <= state.parsedCode.length) return nextInstr;
+    return null;
+}
+
 export function serializeMachine(state: IMachineState) {
     const replacer = (key: string, value: any) => {
         if (typeof value === 'bigint') {
@@ -49,8 +61,11 @@ interface IMachineState {
     dsectParsed: DSinterface[][];     //Contains parsed data derived from DSECT i.e label, Defined Constant Values.
     DClist: DCinterface[];
     parsedCode: Instruction[];      //Contains pasrsed instruction data from the CSECT
-    wto: string;    
-    didJump?: boolean;
+    wto: string; 
+    wasJump?: boolean;      // if the last instruction was a jump, regardless of it the jump was taken
+    didJump?: boolean;      // if the last instruction jumped
+    nextIsJump?: boolean;   // if the next instruction is a jump
+    willJump?: boolean;     // if the next instruction will jump
     LogoUri: string;
 };
 

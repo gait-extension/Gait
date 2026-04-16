@@ -11,8 +11,13 @@ export default class Memory {
         this.memory = {};
     }
 
-    allocateMemory(size: number) {
-        let address = this.getNextAddress();
+    allocateMemory(size: number, addr?: number) {
+        let address;
+        if(addr !== undefined){
+            address = addr;
+        } else{
+            address = this.getNextAddress();
+        }
         this.memory[address] = [...Array(size).fill(0)];
         return address;
     }
