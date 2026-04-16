@@ -36,6 +36,7 @@ function blankMachine(): IMachineState {
         parsedCode: [],
         dsectParsed: [],
         DClist: [],
+        LogoUri: "",
     };
 }
 
