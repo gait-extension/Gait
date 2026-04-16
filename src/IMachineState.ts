@@ -51,6 +51,7 @@ interface IMachineState {
     parsedCode: Instruction[];      //Contains pasrsed instruction data from the CSECT
     wto: string;    
     didJump?: boolean;
+    LogoUri: string;
 };
 
 export default IMachineState;

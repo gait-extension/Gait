@@ -6,6 +6,7 @@ import ExecuteControls from './ExecuteControls';
 import IMachineState, { deserializeMachine, RegisterName, RegisterNames } from '../../src/IMachineState';
 import { DSinterface } from '../../src/ParserInterfaces';
 import Memory, { IMemoryBank } from '../../src/Memory';
+// import companyLogo from './FORGE-Icon.svg';
 
 export function App() {
     const { loaded, updateFromExtension, stopFromExtension, newWto } = useMachineStore();
@@ -42,18 +43,46 @@ export function App() {
 }
 
 function WelcomeScreen() {
+    
     return (
-        <div>
-            <h1>Welcome to the High-level Assembler Interpreter for VScode!</h1>
+        <div style={{alignContent:'flex-start'}}>
+            {/* <img src={companyLogo} alt="21CS Logo"></img> */}
+            
+            
+            
+            <h1>Welcome to Forge, the High-level Assembler Interpreter for VScode!</h1>
+
+            
 
             <p>Highlight a section of code and select 'Load Assembly Code''</p>
+
+            <p style={{display:'flex', justifyContent:'right', margin:0, marginTop:50}}> Pre-Release Version: 0.1.3</p>
+            <p style={{display:'flex', justifyContent:'right', margin:0}}> 21CS Proprietary Software</p>
+            <img style={{height: '100px', float: 'right', marginLeft: 5,marginTop:10}} src='https://cdn.nwe.io/files/x/9a/36/18c0753905389955eeef81d868eb.png' alt="Description" />
         </div>
     );
 }
 
 function RunScreen() {
+    let {machine} = useMachineStore();
+    let LogoURI = machine?.LogoUri;
+
     return (
-        <div style={{marginTop: 30, top: 0, left: 0, position: 'absolute', width: '100vw'}}>
+        <div style={{marginTop: 30, top: 0, left: 0, position: 'absolute', width: '98vw'}}>
+            
+            <div style={{position:'absolute', height: '100px', width:'98%', pointerEvents: 'none'}}>
+
+                <div className='logos' style={{float: 'right', margin:0}}>
+                    <p style={{display:'flex', justifyContent:'right', margin:0}}> Pre-Release Version: 0.1.3</p>
+                    <p style={{display:'flex', justifyContent:'right', margin:0}}> 21CS Proprietary Software</p>
+                    <img style={{height: '100px', float: 'right', marginTop:10}} src='https://cdn.nwe.io/files/x/9a/36/18c0753905389955eeef81d868eb.png' alt="21cs Logo" />
+                </div>
+
+                <div className='forgelogos' style={{height:'130px', float: 'right', clear:'none', margin:0, paddingRight:50}}>
+                    <img style={{height: '100px', float: 'right', marginTop:20}} src={LogoURI} alt="Forge Logo" />
+                </div>
+
+            </div>
             <CodeSection/>
             <MemorySection/>
         </div>
@@ -69,9 +98,9 @@ function CodeSection() {
 
     return (
         <div className="flexcontainer">
-            
             <div className='emptybg'>
             </div>
+
             <div className="griditem">
                 <ExecuteControls/>
                 <div>Next Instruction: <code>{nextInstr?.codeLine.rawCode || 'None'}</code></div>
@@ -81,6 +110,7 @@ function CodeSection() {
             <div className="griditem">
                 <RegistersView/>
             </div>
+            
         </div>
     )
 }
@@ -196,7 +226,7 @@ function TextView(props: {label: string, text: string}) {
         </h4>
 
         {/* TODO: Add an "On change" function for editing the text area */ }
-        <textarea disabled={true} value={props.text} style={{width: '100%', height: '500px'}}/>
+        <textarea disabled={true} value={props.text} style={{width: '98%', height: '500px'}}/>
     </div>;
 }
 
@@ -208,7 +238,6 @@ function RegistersView() {
             <h4 style={{margin: 0, height: '10px'}}> 
                 Registers:
             </h4>
-
             <table className="registers">
                 <tbody>
                     <tr>

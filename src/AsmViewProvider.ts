@@ -15,6 +15,8 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
     machineState: IMachineState;
     private running: boolean;
 
+
+
     constructor(private readonly _extensionUri: vscode.Uri) { 
         this.running = false;
         this.machineState = {
@@ -45,6 +47,7 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
             parsedCode: [],
             dsectParsed: [],
             DClist: [],
+            LogoUri: "",
         };
     }
 
@@ -55,6 +58,12 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
     ) {
         this._view = webviewView;
 
+        //load in logo image
+        const logoPath = vscode.Uri.joinPath(this._extensionUri, 'media', '../ui/src/graphics/FORGE-Logo.svg');
+        const imageUri = this._view?.webview.asWebviewUri(logoPath);
+
+        this.machineState.LogoUri = imageUri.toString();
+
         webviewView.webview.options = {
             // Allow scripts in the webview
             enableScripts: true,
@@ -63,9 +72,12 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
                 this._extensionUri,
                 vscode.Uri.joinPath(this._extensionUri, 'out'),
                 vscode.Uri.joinPath(this._extensionUri, 'ui'),
+                vscode.Uri.joinPath(this._extensionUri, 'ui', 'src'),
                 vscode.Uri.joinPath(this._extensionUri, 'ui', 'dist')
             ]
         };
+
+        
 
         this._getHtmlForWebview(webviewView.webview);
         webviewView.webview.onDidReceiveMessage(async data => {
