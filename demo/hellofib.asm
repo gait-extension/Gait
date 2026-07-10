@@ -20,7 +20,7 @@ R15      EQU   15
 *                                                                     * 
 *        HELODEMO                                                     * 
 *                                                                     * 
-*          PROGRAM ENTRY                                              * 
+*        PROGRAM ENTRY                                                * 
 *                                                                     * 
 *********************************************************************** 
 HELODEMO CSECT                                                          

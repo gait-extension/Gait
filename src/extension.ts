@@ -40,10 +40,10 @@ export function activate(context: vscode.ExtensionContext) {
 		// Display a message box to the user
         vscode.window.showInformationMessage('Loading code into interpreter...');
 		
+        provider.interpret_code();
+
         //Open panel for registers/instructions
         vscode.commands.executeCommand("hlasmview.focus");
-		
-        provider.interpret_code();
 		
 		//execute(provider);
 

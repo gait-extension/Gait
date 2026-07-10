@@ -9,3 +9,8 @@ vsc-extension-quickstart.md
 **/*.map
 **/*.ts
 **/.vscode-test.*
+**/ui/node_modules/**
+**/ui/.parcel-cache/**
+**/ui/src/**
+**/ui/*.json/**
+
