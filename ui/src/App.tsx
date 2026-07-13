@@ -130,9 +130,9 @@ function MemorySection() {
                 if (++temp_psw >= machine.parsedCode.length) return '';
             }
             
-            if(temp_psw !== 0)
-                lines[machine.parsedCode[temp_psw-1].codeLine.lineNum] = '-> ' +  lines[machine.parsedCode[temp_psw-1].codeLine.lineNum]
-            else
+            // if(temp_psw !== 0)
+            //     lines[machine.parsedCode[temp_psw-1].codeLine.lineNum] = '-> ' +  lines[machine.parsedCode[temp_psw-1].codeLine.lineNum]
+            // else
                 lines[machine.parsedCode[temp_psw].codeLine.lineNum] = '-> ' +  lines[machine.parsedCode[temp_psw].codeLine.lineNum]
             
         return lines.join('\n');

@@ -28,69 +28,19 @@ export function execute(machine: IMachineState): boolean {
     if(machine.psw === 0){
         comment = 0;
     } 
+
+    if (machine.psw === machine.parsedCode.length) {
+        return false;
+    }
+    
     let ops = machine.parsedCode[machine.psw].operands;
     let op1: Operand = ops[0] || {baseReg: 0};
     let op2: Operand = ops[1] || {baseReg: 0};
     let instr = machine.parsedCode[machine.psw].codeLine.operation;
     let alu = new ALU(machine);
 
-    if (machine.psw === machine.parsedCode.length) {
-        return false;
-    }
-
     machine.didJump = false;
 
-    
-    const editor = vscode.window.activeTextEditor;
-    if(editor){
-        const decorations: vscode.DecorationOptions[] = [];      
-        let selectionstart = 0;
-        const selection = editor.selection;
-        if (selection && !selection.isEmpty) {
-            selectionstart = selection.start.line;
-        
-        }
-
-        // const firstLineRange = new vscode.Range(
-        //     new vscode.Position(0, 0),
-        //     new vscode.Position(0, editor.document.lineAt(0).text.length)
-        // );
-        
-        
-
-
-
-        // Decorate a specific word (e.g., "example")
-        // const text = editor.document.getText();
-        
-        // let match;
-        // const regex = new RegExp(line, 'gi'); // 'gi' for global and case-insensitive
-
-        // while ((match = regex.exec(text)) !== null) {
-        //     const startPos = editor.document.positionAt(match.index);
-        //     const endPos = editor.document.positionAt(match.index + match[0].length);
-        //     const range = new vscode.Range(startPos, 0, endPos, 72);
-        //     decorations.push({ range, hoverMessage: `Found "${line}"` });
-
-        //    //       const start = new vscode.Position(lineNumber - 1, 0);
-        //    //       const end = new vscode.Position(lineNumber - 1, editor.document.lineAt(lineNumber - 1).text.length);
-        //    //       const range = new vscode.Range(start, end);
-
-        
-        
-        range = new vscode.Range(selectionstart+machine.psw+comment, 0, selectionstart+machine.psw+comment, 72);
-        // range = new vscode.Range(selectionstart+machine.psw+comment, 0, selectionstart+machine.psw+comment, 72);
-        let line = editor.document.getText(range);
-        console.log("code line: " + line);
-        while(line.startsWith("*")){
-            comment++;
-            range = new vscode.Range(selectionstart+machine.psw+comment, 0, selectionstart+machine.psw+comment, 72);
-            line = editor.document.getText(range);
-        }
-            editor.setDecorations(myDecorationType, [range]);
-        
-    }
-            // }}
     
 
 
@@ -517,6 +467,32 @@ export function execute(machine: IMachineState): boolean {
         machine.psw++;
         return execute(machine);
 
+    }
+
+    //Highlighting Text in Editor for PSW
+    const editor = vscode.window.activeTextEditor;
+    if(editor){
+        const decorations: vscode.DecorationOptions[] = [];      
+        let selectionstart = 0;
+        const selection = editor.selection;
+        if (selection && !selection.isEmpty) {
+            selectionstart = selection.start.line;
+        
+        }
+        
+        range = new vscode.Range(selectionstart+machine.parsedCode[machine.psw].codeLine.lineNum+comment, 0, selectionstart+machine.parsedCode[machine.psw].codeLine.lineNum+comment, 72);
+        // range = new vscode.Range(selectionstart+machine.psw+comment, 0, selectionstart+machine.psw+comment, 72);
+        let line = editor.document.getText(range);
+        console.log("selection start: " + selectionstart);
+        console.log("code line: " + line);
+        while(line.startsWith("*")){
+            comment++;
+            // range = new vscode.Range(selectionstart+machine.psw+comment, 0, selectionstart+machine.psw+comment, 72);
+            range = new vscode.Range(selectionstart+machine.parsedCode[machine.psw].codeLine.lineNum+comment, 0, selectionstart+machine.parsedCode[machine.psw].codeLine.lineNum+comment, 72);
+            line = editor.document.getText(range);
+        }
+            editor.setDecorations(myDecorationType, [range]);
+        
     }
 
     if (!machine.didJump) machine.psw++;
