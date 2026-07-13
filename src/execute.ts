@@ -10,6 +10,8 @@ function baseDisplacement(machine: IMachineState, op: Operand) {
     return base + index + op.displacement + op.immediate;;
 }
 
+
+
 function checkEvenOddReg(reg: RegisterName) {
     if (RegisterNames.indexOf(reg) % 2) {
         // odd register - should be even
@@ -25,11 +27,16 @@ const myDecorationType = vscode.window.createTextEditorDecorationType({
 let comment = 0;
 let range = new vscode.Range(comment, 0, comment, 72);
 export function execute(machine: IMachineState): boolean {
+
+    //console.log(machine.parsedCode[machine.psw].codeLine.rawCode);
+
+
     if(machine.psw === 0){
         comment = 0;
     } 
 
     if (machine.psw === machine.parsedCode.length) {
+        vscode.window.showInformationMessage('Reached End of Selected Code');
         return false;
     }
     
@@ -480,7 +487,7 @@ export function execute(machine: IMachineState): boolean {
         
         }
         
-        range = new vscode.Range(selectionstart+machine.parsedCode[machine.psw].codeLine.lineNum+comment, 0, selectionstart+machine.parsedCode[machine.psw].codeLine.lineNum+comment, 72);
+        range = new vscode.Range(selectionstart+machine.parsedCode[machine.psw].codeLine.lineNum+comment+1, 0, selectionstart+machine.parsedCode[machine.psw].codeLine.lineNum+comment+1, 72);
         // range = new vscode.Range(selectionstart+machine.psw+comment, 0, selectionstart+machine.psw+comment, 72);
         let line = editor.document.getText(range);
         console.log("selection start: " + selectionstart);
@@ -488,7 +495,7 @@ export function execute(machine: IMachineState): boolean {
         while(line.startsWith("*")){
             comment++;
             // range = new vscode.Range(selectionstart+machine.psw+comment, 0, selectionstart+machine.psw+comment, 72);
-            range = new vscode.Range(selectionstart+machine.parsedCode[machine.psw].codeLine.lineNum+comment, 0, selectionstart+machine.parsedCode[machine.psw].codeLine.lineNum+comment, 72);
+            range = new vscode.Range(selectionstart+machine.parsedCode[machine.psw].codeLine.lineNum+comment+1, 0, selectionstart+machine.parsedCode[machine.psw].codeLine.lineNum+comment+1, 72);
             line = editor.document.getText(range);
         }
             editor.setDecorations(myDecorationType, [range]);

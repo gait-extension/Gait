@@ -272,7 +272,7 @@ function MemoryView() {
                             <th>0x{addr.toString(16).toUpperCase()}</th>
                             {row.map((val, col) => {
                     let value = val.toString(16).toUpperCase();
-                    if (value.length == 1)
+                    if (value.length === 1)
                         value = '0' + value;
                     return <td><input style={{ fontFamily: 'monospace, monospace', width: 20 }} value={value} onChange={(evt) => setMem(Number(page), idx * 16 + col, evt.target.value)}/></td>;
                 })}

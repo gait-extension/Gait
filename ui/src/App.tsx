@@ -78,9 +78,9 @@ function RunScreen() {
                     <img style={{height: '100px', float: 'right', marginTop:10}} src='https://cdn.nwe.io/files/x/9a/36/18c0753905389955eeef81d868eb.png' alt="21cs Logo" />
                 </div>
 
-                <div className='forgelogos' style={{height:'100px', float: 'right', clear:'none', margin:0, paddingRight:60}}>
+                {/* <div className='forgelogos' style={{height:'100px', float: 'right', clear:'none', margin:0, paddingRight:60}}>
                     <img style={{height: '80px', float: 'right', marginTop:60}} src={LogoURI} alt="Forge Logo" />
-                </div>
+                </div> */}
 
             </div>
             <CodeSection/>
