@@ -6,6 +6,7 @@ import { csectParser } from './CsectParser';
 import { execute } from './execute';
 import { DCinterface } from "./ParserInterfaces";
 import { off } from 'process';
+import { editorHighlight } from './execute';
 
 export default class AsmViewProvider implements vscode.WebviewViewProvider {
 
@@ -48,6 +49,7 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
             dsectParsed: [],
             DClist: [],
             LogoUri: "",
+            hiStart: 0,
         };
     }
 
@@ -151,9 +153,10 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
     //interpret function that pulls highlighted code and moves it to view/processing
     public interpret_code() {
         this.interpret_dsect();
-        let codePlaintext = highlighted_section();
+        let [codePlaintext, startLine] = highlighted_section();
         let preCodePlaintext = get_up_to_highlighted_code();
         this.machineState.rawCode = codePlaintext;
+        this.machineState.hiStart = +startLine;
         try{
             csectParser(preCodePlaintext.split("\n"), codePlaintext.split("\n"), this.machineState);
         } catch (e) {
@@ -220,6 +223,7 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
     }
 
     public updateUI() {
+        //update react frontend
         let state = serializeMachine(this.machineState);
         this._view?.webview.postMessage({ type: 'vm-run-update', machineState: state});
     }
@@ -383,12 +387,13 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
             this.machineState.dsectParsed[i][0].offset = this.machineState.memory.allocateMemory(offsetCounter);
             i++;
         }
-
+        
 
         if (this._view) {
             this._view.show?.(true); // `show` is not implemented in 1.49 but is for 1.50 insiders
             this.updateUI();
         }
+        
     }
 
     private async _getHtmlForWebview(webview: vscode.Webview) {
@@ -429,13 +434,13 @@ function get_up_to_highlighted_code(){
 //gets section of code that user highlights and returns it as string
 function highlighted_section() {
     const editor = vscode.window.activeTextEditor;
-    if (!editor) return '';
+    if (!editor) return ['',''];
     
     const selection = editor.selection;
     if (selection && !selection.isEmpty) {
         const selectionRange = new vscode.Range(selection.start.line, 0, selection.end.line, 72);
         const highlighted = editor.document.getText(selectionRange);
-        return highlighted;
+        return [highlighted, String(selection.start.line)];
     }
-    return '';
+    return ['',''];
 }

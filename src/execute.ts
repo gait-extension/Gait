@@ -26,9 +26,11 @@ const myDecorationType = vscode.window.createTextEditorDecorationType({
 
 let comment = 0;
 let range = new vscode.Range(comment, 0, comment, 72);
+
+
+
 export function execute(machine: IMachineState): boolean {
 
-    //console.log(machine.parsedCode[machine.psw].codeLine.rawCode);
 
 
     if(machine.psw === 0){
@@ -48,7 +50,7 @@ export function execute(machine: IMachineState): boolean {
 
     machine.didJump = false;
 
-    
+   
 
 
     if (instr === "MVC") {
@@ -472,37 +474,17 @@ export function execute(machine: IMachineState): boolean {
 
     } else if (instr === "DS") {
         machine.psw++;
+        
+        editorHighlight(machine);
         return execute(machine);
-
-    }
-
-    //Highlighting Text in Editor for PSW
-    const editor = vscode.window.activeTextEditor;
-    if(editor){
-        const decorations: vscode.DecorationOptions[] = [];      
-        let selectionstart = 0;
-        const selection = editor.selection;
-        if (selection && !selection.isEmpty) {
-            selectionstart = selection.start.line;
-        
         }
-        
-        range = new vscode.Range(selectionstart+machine.parsedCode[machine.psw].codeLine.lineNum+comment+1, 0, selectionstart+machine.parsedCode[machine.psw].codeLine.lineNum+comment+1, 72);
-        // range = new vscode.Range(selectionstart+machine.psw+comment, 0, selectionstart+machine.psw+comment, 72);
-        let line = editor.document.getText(range);
-        console.log("selection start: " + selectionstart);
-        console.log("code line: " + line);
-        while(line.startsWith("*")){
-            comment++;
-            // range = new vscode.Range(selectionstart+machine.psw+comment, 0, selectionstart+machine.psw+comment, 72);
-            range = new vscode.Range(selectionstart+machine.parsedCode[machine.psw].codeLine.lineNum+comment+1, 0, selectionstart+machine.parsedCode[machine.psw].codeLine.lineNum+comment+1, 72);
-            line = editor.document.getText(range);
-        }
-            editor.setDecorations(myDecorationType, [range]);
-        
-    }
+    
+    editorHighlight(machine);
+
 
     if (!machine.didJump) machine.psw++;
+
+
     return true;
 }
 
@@ -526,4 +508,37 @@ function jump(machine: IMachineState): void {
     }
 
     machine.didJump = true;
+}
+export function editorHighlight(machine:IMachineState){
+    //Highlighting Text in Editor for PSW
+    let temp_psw = machine.psw;
+            
+    while(machine.parsedCode[temp_psw].spec.format.formatName === 'Dummy') {
+        if (++temp_psw >= machine.parsedCode.length) return '';
+    }
+
+    const editor = vscode.window.activeTextEditor;
+    if(editor){
+        const decorations: vscode.DecorationOptions[] = [];      
+        let selectionstart = 0;
+        const selection = editor.selection;
+        if (selection && !selection.isEmpty) {
+            selectionstart = selection.start.line;
+        
+        }
+        
+        range = new vscode.Range(machine.hiStart+machine.parsedCode[temp_psw].codeLine.lineNum+comment, 0, machine.hiStart+machine.parsedCode[temp_psw].codeLine.lineNum+comment, 72);
+        // range = new vscode.Range(selectionstart+machine.psw+comment, 0, selectionstart+machine.psw+comment, 72);
+        let line = editor.document.getText(range);
+        console.log("selection start: " + selectionstart);
+        console.log("code line: " + line);
+        while(line.startsWith("*")){
+            comment++;
+            // range = new vscode.Range(selectionstart+machine.psw+comment, 0, selectionstart+machine.psw+comment, 72);
+            range = new vscode.Range(machine.hiStart+machine.parsedCode[temp_psw].codeLine.lineNum+comment, 0, machine.hiStart+machine.parsedCode[temp_psw].codeLine.lineNum+comment, 72);
+            line = editor.document.getText(range);
+        }
+            editor.setDecorations(myDecorationType, [range]);
+        
+    }
 }

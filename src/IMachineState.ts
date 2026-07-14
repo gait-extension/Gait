@@ -52,6 +52,7 @@ interface IMachineState {
     wto: string;    
     didJump?: boolean;
     LogoUri: string;
+    hiStart: number;
 };
 
 export default IMachineState;

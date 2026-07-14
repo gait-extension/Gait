@@ -133,7 +133,11 @@ function MemorySection() {
             // if(temp_psw !== 0)
             //     lines[machine.parsedCode[temp_psw-1].codeLine.lineNum] = '-> ' +  lines[machine.parsedCode[temp_psw-1].codeLine.lineNum]
             // else
-                lines[machine.parsedCode[temp_psw].codeLine.lineNum] = '-> ' +  lines[machine.parsedCode[temp_psw].codeLine.lineNum]
+
+            //Add arrow to next instruction in code section
+            lines[machine.parsedCode[temp_psw].codeLine.lineNum] = '-> ' +  lines[machine.parsedCode[temp_psw].codeLine.lineNum]
+            
+            
             
         return lines.join('\n');
     };
