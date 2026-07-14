@@ -56,7 +56,7 @@ function WelcomeScreen() {
 
             <p>Highlight a section of code and select 'Load Assembly Code''</p>
 
-            <p style={{display:'flex', justifyContent:'right', margin:0, marginTop:50}}> Pre-Release Version: 1.1.0</p>
+            <p style={{display:'flex', justifyContent:'right', margin:0, marginTop:50}}> Pre-Release Version: 1.1.1</p>
             <p style={{display:'flex', justifyContent:'right', margin:0}}> 21CS Proprietary Software</p>
             <img style={{height: '100px', float: 'right', marginLeft: 5,marginTop:10}} src='https://cdn.nwe.io/files/x/9a/36/18c0753905389955eeef81d868eb.png' alt="Description" />
         </div>
@@ -73,7 +73,7 @@ function RunScreen() {
             <div style={{position:'absolute', height: '100px', width:'98%', pointerEvents: 'none'}}>
 
                 <div className='logos' style={{float: 'right', margin:0}}>
-                    <p style={{display:'flex', justifyContent:'right', margin:0}}> Pre-Release Version: 1.1.0</p>
+                    <p style={{display:'flex', justifyContent:'right', margin:0}}> Pre-Release Version: 1.1.1</p>
                     <p style={{display:'flex', justifyContent:'right', margin:0}}> 21CS Proprietary Software</p>
                     <img style={{height: '100px', float: 'right', marginTop:10}} src='https://cdn.nwe.io/files/x/9a/36/18c0753905389955eeef81d868eb.png' alt="21cs Logo" />
                 </div>

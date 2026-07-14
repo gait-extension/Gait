@@ -95,4 +95,8 @@ Second Hackathon Release
 
 4/16 Initial Test Pre-Release Build!
 
+### 1.1.1
+
+7/14 Pre-Release Build 2! With a lot of small bug fixes and smaller file size
+
 ---

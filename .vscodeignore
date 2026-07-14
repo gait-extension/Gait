@@ -13,4 +13,4 @@ vsc-extension-quickstart.md
 **/ui/.parcel-cache/**
 **/ui/src/**
 **/ui/*.json/**
-
+**/demo/**

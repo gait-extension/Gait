@@ -50,6 +50,8 @@ export function execute(machine: IMachineState): boolean {
 
     machine.didJump = false;
 
+    
+    editorHighlight(machine);
    
 
 
@@ -479,7 +481,6 @@ export function execute(machine: IMachineState): boolean {
         return execute(machine);
         }
     
-    editorHighlight(machine);
 
 
     if (!machine.didJump) machine.psw++;
