@@ -45,21 +45,77 @@ export function App() {
 function WelcomeScreen() {
     
     return (
-        <div style={{alignContent:'flex-start'}}>
-            {/* <img src={companyLogo} alt="21CS Logo"></img> */}
-            
-            
-            
-            <h1>Welcome to Forge, the High-level Assembler Interpreter for VScode!</h1>
-
-            
-
-            <p>Highlight a section of code and select 'Load Assembly Code''</p>
-
-            <p style={{display:'flex', justifyContent:'right', margin:0, marginTop:50}}> Pre-Release Version: 1.1.1</p>
-            <p style={{display:'flex', justifyContent:'right', margin:0}}> 21CS Proprietary Software</p>
-            <img style={{height: '100px', float: 'right', marginLeft: 5,marginTop:10}} src='https://cdn.nwe.io/files/x/9a/36/18c0753905389955eeef81d868eb.png' alt="Description" />
+            <div 
+      style={{
+        width: '100%', 
+        minHeight: '100vh', 
+        background: 'black', 
+        overflow: 'hidden', 
+        outline: '1px #333333 solid', 
+        outlineOffset: '-0.50px',
+        boxSizing: 'border-box'
+      }}>
+      <div 
+        style={{
+          maxWidth: '1072px', 
+          margin: '0 auto',
+          padding: '48px 24px',
+          display: 'flex',
+          flexDirection: 'column',
+          gap: '32px'
+        }}>
+        <div style={{ height: '52px', position: 'relative', width: '217px' }}>
+          <div style={{ width: 217, height: 52, position: 'absolute', overflow: 'hidden' }}>
+            <div style={{ width: '27.97px', height: '41.53px', left: 0, top: '10.47px', position: 'absolute', background: '#555D8B' }} />
+            <div style={{ width: '32.20px', height: '41.53px', left: '81.82px', top: '10.47px', position: 'absolute', background: '#555D8B' }} />
+            <div style={{ width: '40.63px', height: '42.87px', left: '117.79px', top: '9.13px', position: 'absolute', background: '#555D8B' }} />
+            <div style={{ width: '27.86px', height: '41.53px', left: '164.50px', top: '10.47px', position: 'absolute', background: '#555D8B' }} />
+            <div style={{ width: '43.84px', height: '42.87px', left: '31.18px', top: '9.14px', position: 'absolute', background: '#555D8B' }} />
+            <div style={{ width: '21.32px', height: '19.11px', left: '40.85px', top: '22.44px', position: 'absolute', background: 'linear-gradient(90deg, #2400FF 0%, #A80FFA 100%)' }} />
+            <div style={{ width: '18.34px', height: '20.94px', left: '198.66px', top: 0, position: 'absolute', background: 'linear-gradient(90deg, #2400FF 0%, #A80FFA 100%)' }} />
+          </div>
         </div>
+
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '24px' }}>
+          
+          <div style={{ color: 'white', fontSize: '20px', fontFamily: 'Inter, sans-serif', fontWeight: '400', lineHeight: '1.4' }}>
+            Welcome to <span style={{ fontWeight: '700' }}>Forge</span>, the High-level Assembler Interpreter for VS Code!
+          </div>
+
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+            <div style={{ color: 'white', fontSize: '13px', fontFamily: 'Inter, sans-serif', fontWeight: '800', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+              Start
+            </div>
+            <div style={{ color: '#CCCCCC', fontSize: '13px', fontFamily: 'Inter, sans-serif', fontWeight: '500', lineHeight: '1.5' }}>
+              Highlight a section of code, right-click the selection, and choose <span style={{ color: 'white', fontWeight: '700' }}>“Load Assembly Code”</span> from the context menu.
+            </div>
+          </div>
+
+        </div>
+
+        <div 
+          style={{
+            marginTop: 'auto',
+            paddingTop: '32px',
+            borderTop: '1px solid #222222',
+            display: 'flex',
+            alignItems: 'center',
+            gap: '16px'
+          }}
+        >
+          <img 
+            style={{ width: '60px', height: '40px', opacity: 0.7 }} 
+            src="https://cdn.nwe.io/files/x/9a/36/18c0753905389955eeef81d868eb.png" 
+            alt="21CS Logo" 
+          />
+          <div style={{ color: '#666666', fontSize: '11px', fontFamily: 'Inter, sans-serif', fontWeight: '400', lineHeight: '1.4' }}>
+            Pre-Release Version: 1.1.0<br />
+            21CS Proprietary Software
+          </div>
+        </div>
+
+      </div>
+    </div>
     );
 }
 
