@@ -9,6 +9,7 @@
     "watch": "parcel watch src/index.html --public-url /ui/dist"
   },
   "dependencies": {
+    "@fontsource/inter": "^5.2.8",
     "immer": "^10.1.1",
     "lodash": "^4.17.21",
     "react": "^19.1.0",

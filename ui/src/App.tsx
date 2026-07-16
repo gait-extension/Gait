@@ -6,10 +6,10 @@ import ExecuteControls from './ExecuteControls';
 import IMachineState, { deserializeMachine, RegisterName, RegisterNames } from '../../src/IMachineState';
 import { DSinterface } from '../../src/ParserInterfaces';
 import Memory, { IMemoryBank } from '../../src/Memory';
-// import companyLogo from './FORGE-Icon.svg';
+import VsCodeApi from './VsCodeApi';
 
 export function App() {
-    const { loaded, updateFromExtension, stopFromExtension, newWto } = useMachineStore();
+    const { loaded, updateFromExtension, stopFromExtension, newWto, setLogoUri } = useMachineStore();
 
     once(() => {
         window.addEventListener('message', event => {
@@ -31,8 +31,18 @@ export function App() {
                         stopFromExtension(deserializeMachine(message.machineState));
                         break;
                     }
+                case 'vm-init-logo':
+                    {
+                        setLogoUri(message.logoUri);
+                        break;
+                    }
             }
         });
+
+        // Ask the extension for the logo URI now that the message listener above is registered.
+        // The extension can't safely push this on webview creation - there's no guarantee the
+        // listener is registered yet, so the webview requests it instead.
+        VsCodeApi.postMessage({ type: 'webview-ready' });
     });
 
     if (!loaded) {
@@ -43,79 +53,64 @@ export function App() {
 }
 
 function WelcomeScreen() {
-    
+    let {machine} = useMachineStore();
+    let LogoURI = machine?.LogoUri;
+
     return (
-            <div 
-      style={{
-        width: '100%', 
-        minHeight: '100vh', 
-        background: 'black', 
-        overflow: 'hidden', 
-        outline: '1px #333333 solid', 
-        outlineOffset: '-0.50px',
-        boxSizing: 'border-box'
-      }}>
-      <div 
-        style={{
-          maxWidth: '1072px', 
-          margin: '0 auto',
-          padding: '48px 24px',
-          display: 'flex',
-          flexDirection: 'column',
-          gap: '32px'
-        }}>
-        <div style={{ height: '52px', position: 'relative', width: '217px' }}>
-          <div style={{ width: 217, height: 52, position: 'absolute', overflow: 'hidden' }}>
-            <div style={{ width: '27.97px', height: '41.53px', left: 0, top: '10.47px', position: 'absolute', background: '#555D8B' }} />
-            <div style={{ width: '32.20px', height: '41.53px', left: '81.82px', top: '10.47px', position: 'absolute', background: '#555D8B' }} />
-            <div style={{ width: '40.63px', height: '42.87px', left: '117.79px', top: '9.13px', position: 'absolute', background: '#555D8B' }} />
-            <div style={{ width: '27.86px', height: '41.53px', left: '164.50px', top: '10.47px', position: 'absolute', background: '#555D8B' }} />
-            <div style={{ width: '43.84px', height: '42.87px', left: '31.18px', top: '9.14px', position: 'absolute', background: '#555D8B' }} />
-            <div style={{ width: '21.32px', height: '19.11px', left: '40.85px', top: '22.44px', position: 'absolute', background: 'linear-gradient(90deg, #2400FF 0%, #A80FFA 100%)' }} />
-            <div style={{ width: '18.34px', height: '20.94px', left: '198.66px', top: 0, position: 'absolute', background: 'linear-gradient(90deg, #2400FF 0%, #A80FFA 100%)' }} />
-          </div>
-        </div>
+        <div
+            style={{
+                width: '100%',
+                height: '100%',
+                background: 'black',
+                boxSizing: 'border-box',
+                position: 'relative',
+                overflow: 'hidden',
+                padding: 'clamp(20px, 5vw, 96px)'
+            }}>
+            <div
+                style={{
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 'clamp(8px, 3vw, 32px)'
+                }}>
 
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '24px' }}>
-          
-          <div style={{ color: 'white', fontSize: '20px', fontFamily: 'Inter, sans-serif', fontWeight: '400', lineHeight: '1.4' }}>
-            Welcome to <span style={{ fontWeight: '700' }}>Forge</span>, the High-level Assembler Interpreter for VS Code!
-          </div>
+                <img src={LogoURI} alt="Forge Logo" style={{ width: 'clamp(160px, 20vw, 480px)', maxWidth: '100%', height: 'auto' }} />
 
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-            <div style={{ color: 'white', fontSize: '13px', fontFamily: 'Inter, sans-serif', fontWeight: '800', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
-              Start
+                <div style={{ color: 'white', fontSize: 'clamp(16px, 3vw, 34px)', fontFamily: 'Inter, sans-serif', fontWeight: '400', lineHeight: '1.4' }}>
+                    Welcome to Forge, the High-level Assembler Interpreter for VScode!
+                </div>
+
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 'clamp(6px, 1vw, 12px)' }}>
+                    <div style={{ color: 'white', fontSize: 'clamp(13px, 1.6vw, 20px)', fontFamily: 'Inter, sans-serif', fontWeight: '800', letterSpacing: '0.05em' }}>
+                        Start
+                    </div>
+                    <div style={{ color: '#CCCCCC', fontSize: 'clamp(13px, 1.6vw, 20px)', fontFamily: 'Inter, sans-serif', fontWeight: '500', lineHeight: '1.5' }}>
+                        Highlight a section of code, right-click the selection, and choose “<span style={{ color: 'white', fontWeight: '700' }}>Load Assembly Code</span>” from the context menu.
+                    </div>
+                </div>
             </div>
-            <div style={{ color: '#CCCCCC', fontSize: '13px', fontFamily: 'Inter, sans-serif', fontWeight: '500', lineHeight: '1.5' }}>
-              Highlight a section of code, right-click the selection, and choose <span style={{ color: 'white', fontWeight: '700' }}>“Load Assembly Code”</span> from the context menu.
+
+            <div
+                style={{
+                    position: 'absolute',
+                    right: 'clamp(20px, 5vw, 96px)',
+                    bottom: 'clamp(12px, 4vw, 64px)',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    alignItems: 'flex-end',
+                    gap: 'clamp(4px, 1vw, 8px)'
+                }}>
+                <img
+                    style={{ width: 'clamp(50px, 6vw, 110px)', height: 'auto', opacity: 0.7 }}
+                    src="https://cdn.nwe.io/files/x/9a/36/18c0753905389955eeef81d868eb.png"
+                    alt="21CS Logo"
+                />
+                <div style={{ color: '#666666', fontSize: 'clamp(10px, 1.2vw, 15px)', fontFamily: 'Inter, sans-serif', fontWeight: '400', lineHeight: '1.4', textAlign: 'right' }}>
+                    Pre-Release Version: 1.1.0<br />
+                    21CS Proprietary Software
+                </div>
             </div>
-          </div>
-
         </div>
-
-        <div 
-          style={{
-            marginTop: 'auto',
-            paddingTop: '32px',
-            borderTop: '1px solid #222222',
-            display: 'flex',
-            alignItems: 'center',
-            gap: '16px'
-          }}
-        >
-          <img 
-            style={{ width: '60px', height: '40px', opacity: 0.7 }} 
-            src="https://cdn.nwe.io/files/x/9a/36/18c0753905389955eeef81d868eb.png" 
-            alt="21CS Logo" 
-          />
-          <div style={{ color: '#666666', fontSize: '11px', fontFamily: 'Inter, sans-serif', fontWeight: '400', lineHeight: '1.4' }}>
-            Pre-Release Version: 1.1.0<br />
-            21CS Proprietary Software
-          </div>
-        </div>
-
-      </div>
-    </div>
     );
 }
 
@@ -134,9 +129,9 @@ function RunScreen() {
                     <img style={{height: '100px', float: 'right', marginTop:10}} src='https://cdn.nwe.io/files/x/9a/36/18c0753905389955eeef81d868eb.png' alt="21cs Logo" />
                 </div>
 
-                {/* <div className='forgelogos' style={{height:'100px', float: 'right', clear:'none', margin:0, paddingRight:60}}>
+                <div className='forgelogos' style={{height:'100px', float: 'right', clear:'none', margin:0, paddingRight:60}}>
                     <img style={{height: '80px', float: 'right', marginTop:60}} src={LogoURI} alt="Forge Logo" />
-                </div> */}
+                </div>
 
             </div>
             <CodeSection/>

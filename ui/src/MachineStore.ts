@@ -18,6 +18,7 @@ export interface MachineStore {
     newWto: (input: string) => void;
     setMem: (page: number, idx: number, value: string) => void;
     clearFunc: () => void;
+    setLogoUri: (uri: string) => void;
 }
 
 const useMachineStore = create<MachineStore>((_set, get) => {
@@ -62,6 +63,8 @@ const useMachineStore = create<MachineStore>((_set, get) => {
             },
             memory: new Memory(),
             DClist: [],
+            LogoUri: '',
+            hiStart: 0,
         },
 
         /* Example of how to update state. When you call this, it's just called like this:
@@ -117,6 +120,10 @@ const useMachineStore = create<MachineStore>((_set, get) => {
 
         newWto: setter((state, wto) => {
             state.machine.wto = wto;
+        }),
+
+        setLogoUri: setter((state, uri) => {
+            state.machine.LogoUri = uri;
         }),
 
         setMem: setter((state, page, idx, value) => {
