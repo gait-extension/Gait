@@ -15,11 +15,13 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
     private _view?: vscode.WebviewView;
     machineState: IMachineState;
     private running: boolean;
+    private loaded: boolean;
 
 
 
-    constructor(private readonly _extensionUri: vscode.Uri) { 
+    constructor(private readonly _extensionUri: vscode.Uri) {
         this.running = false;
+        this.loaded = false;
         this.machineState = {
             registers: {
                 R0: 0n,
@@ -87,6 +89,9 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
                 case 'webview-ready':
                     {
                         webviewView.webview.postMessage({ type: 'vm-init-logo', logoUri: this.machineState.LogoUri });
+                        if (this.loaded) {
+                            this.updateUI();
+                        }
                         break;
                     }
 				case 'run-interpreter':
@@ -229,6 +234,7 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
 
     public updateUI() {
         //update react frontend
+        this.loaded = true;
         let state = serializeMachine(this.machineState);
         this._view?.webview.postMessage({ type: 'vm-run-update', machineState: state});
     }

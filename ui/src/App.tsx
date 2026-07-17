@@ -8,6 +8,16 @@ import { DSinterface } from '../../src/ParserInterfaces';
 import Memory, { IMemoryBank } from '../../src/Memory';
 import VsCodeApi from './VsCodeApi';
 
+
+const FLUID_UNIT = 'min(1vw, 2.2vh)';
+const FLUID_UNIT_MIN = 1.8;
+const FLUID_UNIT_MAX = 22;
+function fluid(minPx: number, maxPx: number) {
+    const a = (maxPx - minPx) / (FLUID_UNIT_MAX - FLUID_UNIT_MIN);
+    const b = minPx - a * FLUID_UNIT_MIN;
+    return `clamp(${minPx}px, calc(${a.toFixed(4)} * ${FLUID_UNIT} + ${b.toFixed(4)}px), ${maxPx}px)`;
+}
+
 export function App() {
     const { loaded, updateFromExtension, stopFromExtension, newWto, setLogoUri } = useMachineStore();
 
@@ -39,9 +49,6 @@ export function App() {
             }
         });
 
-        // Ask the extension for the logo URI now that the message listener above is registered.
-        // The extension can't safely push this on webview creation - there's no guarantee the
-        // listener is registered yet, so the webview requests it instead.
         VsCodeApi.postMessage({ type: 'webview-ready' });
     });
 
@@ -65,26 +72,26 @@ function WelcomeScreen() {
                 boxSizing: 'border-box',
                 position: 'relative',
                 overflow: 'hidden',
-                padding: 'clamp(20px, 5vw, 96px)'
+                padding: fluid(20, 96)
             }}>
             <div
                 style={{
                     display: 'flex',
                     flexDirection: 'column',
-                    gap: 'clamp(8px, 3vw, 32px)'
+                    gap: fluid(8, 32)
                 }}>
 
-                <img src={LogoURI} alt="Forge Logo" style={{ width: 'clamp(160px, 20vw, 480px)', maxWidth: '100%', height: 'auto' }} />
+                <img src={LogoURI} alt="Forge Logo" style={{ width: fluid(40, 480), maxWidth: '100%', height: 'auto' }} />
 
-                <div style={{ color: 'white', fontSize: 'clamp(16px, 3vw, 34px)', fontFamily: 'Inter, sans-serif', fontWeight: '400', lineHeight: '1.4' }}>
+                <div style={{ color: 'white', fontSize: fluid(16, 34), fontFamily: 'Inter, sans-serif', fontWeight: '400', lineHeight: '1.4' }}>
                     Welcome to Forge, the High-level Assembler Interpreter for VScode!
                 </div>
 
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 'clamp(6px, 1vw, 12px)' }}>
-                    <div style={{ color: 'white', fontSize: 'clamp(13px, 1.6vw, 20px)', fontFamily: 'Inter, sans-serif', fontWeight: '800', letterSpacing: '0.05em' }}>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: fluid(6, 12) }}>
+                    <div style={{ color: 'white', fontSize: fluid(13, 20), fontFamily: 'Inter, sans-serif', fontWeight: '800', letterSpacing: '0.05em' }}>
                         Start
                     </div>
-                    <div style={{ color: '#CCCCCC', fontSize: 'clamp(13px, 1.6vw, 20px)', fontFamily: 'Inter, sans-serif', fontWeight: '500', lineHeight: '1.5' }}>
+                    <div style={{ color: '#CCCCCC', fontSize: fluid(13, 20), fontFamily: 'Inter, sans-serif', fontWeight: '500', lineHeight: '1.5' }}>
                         Highlight a section of code, right-click the selection, and choose “<span style={{ color: 'white', fontWeight: '700' }}>Load Assembly Code</span>” from the context menu.
                     </div>
                 </div>
@@ -93,19 +100,19 @@ function WelcomeScreen() {
             <div
                 style={{
                     position: 'absolute',
-                    right: 'clamp(20px, 5vw, 96px)',
-                    bottom: 'clamp(12px, 4vw, 64px)',
+                    right: fluid(20, 96),
+                    bottom: fluid(12, 64),
                     display: 'flex',
                     flexDirection: 'column',
                     alignItems: 'flex-end',
-                    gap: 'clamp(4px, 1vw, 8px)'
+                    gap: fluid(6, 14)
                 }}>
                 <img
-                    style={{ width: 'clamp(50px, 6vw, 110px)', height: 'auto', opacity: 0.7 }}
+                    style={{ width: fluid(64, 130), height: 'auto', opacity: 0.7 }}
                     src="https://cdn.nwe.io/files/x/9a/36/18c0753905389955eeef81d868eb.png"
                     alt="21CS Logo"
                 />
-                <div style={{ color: '#666666', fontSize: 'clamp(10px, 1.2vw, 15px)', fontFamily: 'Inter, sans-serif', fontWeight: '400', lineHeight: '1.4', textAlign: 'right' }}>
+                <div style={{ color: '#666666', fontSize: fluid(11, 16), fontFamily: 'Inter, sans-serif', fontWeight: '400', lineHeight: '1.4', textAlign: 'right' }}>
                     Pre-Release Version: 1.1.1<br/>
                     21CS Proprietary Software
                 </div>
