@@ -367,9 +367,32 @@ function CodeLineRow(props: { lineNum: number, text: string, highlighted: boolea
 const REGISTER_CELL_MIN_WIDTH = 110;
 const REGISTER_COLUMN_STEPS = [8, 4, 2, 1];
 
+// Register values are 32-bit (4 bytes), unlike a single memory byte, so each display mode
+// needs its own max length/formatting: 8 hex digits, up to 10 decimal digits, 32 binary
+// digits, or 4 characters (one per byte, matching the same left-to-right MSB->LSB order the
+// hex string already reads in).
+const REGISTER_MODE_MAXLEN: Record<ByteMode, number> = { hex: 8, dec: 10, bin: 32, ascii: 4 };
+
+function formatRegister(mode: ByteMode, value: bigint): string {
+    switch (mode) {
+        case 'hex': return value.toString(16).toUpperCase().padStart(8, '0');
+        case 'dec': return value.toString(10);
+        case 'bin': return value.toString(2).padStart(32, '0');
+        case 'ascii': {
+            let s = '';
+            for (let shift = 24; shift >= 0; shift -= 8) {
+                const byte = Number((value >> BigInt(shift)) & 0xFFn);
+                s += (byte >= 32 && byte <= 126) ? String.fromCharCode(byte) : '.';
+            }
+            return s;
+        }
+    }
+}
+
 function RegistersPanel() {
     const gridRef = useRef<HTMLDivElement>(null);
     const [columns, setColumns] = useState(4);
+    const [mode, setMode] = useState<ByteMode>('hex');
 
     useEffect(() => {
         const el = gridRef.current;
@@ -388,40 +411,61 @@ function RegistersPanel() {
         <PanelFrame>
             <PanelHeader>
                 <PanelLabel text="Registers"/>
+                <div style={{ marginLeft: 'auto' }}>
+                    <ByteModeToggle mode={mode} onChange={setMode}/>
+                </div>
             </PanelHeader>
             <PanelBody>
                 <div ref={gridRef} style={{ display: 'grid', gridTemplateColumns: `repeat(${columns}, 1fr)`, gap: 8 }}>
-                    {Array.from({ length: 16 }, (_, i) => <RegisterCell key={i} index={i}/>)}
+                    {Array.from({ length: 16 }, (_, i) => <RegisterCell key={i} index={i} mode={mode}/>)}
                 </div>
             </PanelBody>
         </PanelFrame>
     );
 }
 
-function RegisterCell(props: { index: number }) {
+function RegisterCell(props: { index: number, mode: ByteMode }) {
     const label = `R${props.index}` as RegisterName;
     const { machine, updateRegister } = useMachineStore();
 
-    const storedValue = machine.registers[label].toString(16).toUpperCase().padStart(8, '0');
+    const storedValue = formatRegister(props.mode, machine.registers[label]);
     const [text, setText] = useState(storedValue);
     const [focused, setFocused] = useState(false);
 
     // While the field is focused, keep whatever the user is typing verbatim instead of
-    // re-padding to 8 digits on every render - that re-formatting is what previously reset
-    // the cursor to the end and made it impossible to edit anywhere but the last digit.
-    // Once the user leaves the field (or the register changes from a Run/Step elsewhere),
-    // resync to the canonical zero-padded value.
+    // re-formatting on every render - that re-formatting is what previously reset the cursor
+    // to the end and made it impossible to edit anywhere but the last digit. Once the user
+    // leaves the field (or the register changes elsewhere, or the display mode changes),
+    // resync to the canonical formatted value.
     useEffect(() => {
         if (!focused) setText(storedValue);
     }, [storedValue, focused]);
 
     const onChange = (evt: ChangeEvent<HTMLInputElement>) => {
-        const raw = evt.target.value.toUpperCase();
-        if (raw.length > 8 || !/^[0-9A-F]*$/.test(raw)) return;
-        setText(raw);
-        if (raw.length > 0) {
-            updateRegister(props.index, parseInt(raw, 16));
+        let raw = evt.target.value;
+        if (raw.length > REGISTER_MODE_MAXLEN[props.mode]) return;
+
+        let value: number;
+        if (props.mode === 'hex') {
+            raw = raw.toUpperCase();
+            if (!/^[0-9A-F]*$/.test(raw)) return;
+            value = raw.length ? parseInt(raw, 16) : 0;
+        } else if (props.mode === 'dec') {
+            if (!/^[0-9]*$/.test(raw)) return;
+            if (raw.length && parseInt(raw, 10) > 0xFFFFFFFF) return;
+            value = raw.length ? parseInt(raw, 10) : 0;
+        } else if (props.mode === 'bin') {
+            if (!/^[01]*$/.test(raw)) return;
+            value = raw.length ? parseInt(raw, 2) : 0;
+        } else {
+            value = 0;
+            for (let i = 0; i < 4; i++) {
+                value = value * 256 + (i < raw.length ? raw.charCodeAt(i) : 0);
+            }
         }
+
+        setText(raw);
+        updateRegister(props.index, value);
     };
 
     return (
