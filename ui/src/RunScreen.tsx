@@ -409,12 +409,10 @@ function RegistersPanel() {
 
     return (
         <PanelFrame>
-            <PanelHeader>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', rowGap: 6, padding: '6px 8px', background: PANEL_BG, borderBottom: BORDER, flexShrink: 0 }}>
                 <PanelLabel text="Registers"/>
-                <div style={{ marginLeft: 'auto' }}>
-                    <ByteModeToggle mode={mode} onChange={setMode}/>
-                </div>
-            </PanelHeader>
+                <ByteModeToggle mode={mode} onChange={setMode}/>
+            </div>
             <PanelBody>
                 <div ref={gridRef} style={{ display: 'grid', gridTemplateColumns: `repeat(${columns}, 1fr)`, gap: 8 }}>
                     {Array.from({ length: 16 }, (_, i) => <RegisterCell key={i} index={i} mode={mode}/>)}
@@ -484,27 +482,33 @@ function RegisterCell(props: { index: number, mode: ByteMode }) {
     );
 }
 
+const FIELDS_MODES: readonly ByteMode[] = ['hex', 'dec', 'bin'];
+
 function FieldsPanel() {
     const { machine } = useMachineStore();
     const [tab, setTab] = useState<'JSON' | 'FIELDS'>('FIELDS');
+    const [mode, setMode] = useState<ByteMode>('hex');
 
     return (
         <PanelFrame>
-            <PanelHeader>
-                <TabButton label="Fields" active={tab === 'FIELDS'} onClick={() => setTab('FIELDS')}/>
-                <TabButton label="JSON" active={tab === 'JSON'} onClick={() => setTab('JSON')}/>
-            </PanelHeader>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', rowGap: 6, padding: '6px 8px', background: PANEL_BG, borderBottom: BORDER, flexShrink: 0 }}>
+                <div style={{ display: 'flex', gap: 16 }}>
+                    <TabButton label="Fields" active={tab === 'FIELDS'} onClick={() => setTab('FIELDS')}/>
+                    <TabButton label="JSON" active={tab === 'JSON'} onClick={() => setTab('JSON')}/>
+                </div>
+                {tab === 'FIELDS' && <ByteModeToggle mode={mode} onChange={setMode} modes={FIELDS_MODES}/>}
+            </div>
             <PanelBody>
                 {tab === 'JSON'
                     ? <pre style={{ margin: 0, color: 'white', fontFamily: MONO, fontSize: 12, whiteSpace: 'pre-wrap' }}>{JSON.stringify(machine.dsectParsed, null, 2)}</pre>
-                    : <FieldsTable/>
+                    : <FieldsTable mode={mode}/>
                 }
             </PanelBody>
         </PanelFrame>
     );
 }
 
-function FieldsTable() {
+function FieldsTable(props: { mode: ByteMode }) {
     const { machine } = useMachineStore();
     let mem = new Memory();
     mem.memory = machine.memory.memory;
@@ -526,7 +530,7 @@ function FieldsTable() {
                             <TableHeaderCell text="Offset"/>
                             <TableHeaderCell text="Value"/>
                         </tr>
-                        {dsect.slice(1).map((field, i) => <FieldsRow key={i} base={dsect[0].offset} field={field} mem={mem}/>)}
+                        {dsect.slice(1).map((field, i) => <FieldsRow key={i} base={dsect[0].offset} field={field} mem={mem} mode={props.mode}/>)}
                     </Fragment>
                 ))}
             </tbody>
@@ -534,14 +538,22 @@ function FieldsTable() {
     );
 }
 
-function FieldsRow(props: { base: number, field: DSinterface, mem: Memory }) {
+// Formats a Fullword/Halfword's raw value per the fields hex/dec/bin toggle - `bits` pads the
+// binary form to the field's actual width (32 or 16).
+function formatFieldNumber(mode: ByteMode, raw: bigint, bits: number): string {
+    if (mode === 'dec') return raw.toString(10);
+    if (mode === 'bin') return raw.toString(2).padStart(bits, '0');
+    return raw.toString(16).toUpperCase();
+}
+
+function FieldsRow(props: { base: number, field: DSinterface, mem: Memory, mode: ByteMode }) {
     let value = '';
     const type = props.field.DStype;
 
     if (type === 'Fullword') {
-        value = props.mem.readFullword(props.base + props.field.offset).toString(16).toUpperCase();
+        value = formatFieldNumber(props.mode, props.mem.readFullword(props.base + props.field.offset), 32);
     } else if (type === 'Halfword') {
-        value = props.mem.readHalfword(props.base + props.field.offset).toString(16).toUpperCase();
+        value = formatFieldNumber(props.mode, props.mem.readHalfword(props.base + props.field.offset), 16);
     } else if (type === 'Character Length') {
         const len = props.field.bytelength;
         const base = props.base + props.field.offset;
@@ -554,47 +566,81 @@ function FieldsRow(props: { base: number, field: DSinterface, mem: Memory }) {
         return null;
     }
 
+    let offsetDisplay: ReactNode;
+    if (props.mode === 'dec') offsetDisplay = String(props.field.offset);
+    else if (props.mode === 'bin') offsetDisplay = props.field.offset.toString(2);
+    else offsetDisplay = <><span style={{ color: DIM }}>0x</span>{props.field.offset.toString(16).toUpperCase()}</>;
+
     return (
         <tr>
             <td style={{ color: TEXT, fontFamily: MONO, fontSize: 12, padding: '4px 8px', border: BORDER }}>{props.field.Name || '*FILLER*'}</td>
             <td style={{ color: TEXT, fontFamily: MONO, fontSize: 12, padding: '4px 8px', border: BORDER }}>{props.field.DStype}</td>
             <td style={{ color: TEXT, fontFamily: MONO, fontSize: 12, padding: '4px 8px', border: BORDER }}>{props.field.bytelength ?? 'N/A'}</td>
-            <td style={{ color: TEXT, fontFamily: MONO, fontSize: 12, padding: '4px 8px', border: BORDER }}>{props.field.offset}</td>
+            <td style={{ color: TEXT, fontFamily: MONO, fontSize: 12, padding: '4px 8px', border: BORDER }}>{offsetDisplay}</td>
             <td style={{ padding: 2, border: BORDER, boxSizing: 'border-box' }}>
-                <FieldsValueCell address={props.base + props.field.offset} dstype={type} bytelength={props.field.bytelength} value={value}/>
+                <FieldsValueCell address={props.base + props.field.offset} dstype={type} bytelength={props.field.bytelength} value={value} mode={props.mode}/>
             </td>
         </tr>
     );
 }
 
-function FieldsValueCell(props: { address: number, dstype: string, bytelength: number, value: string }) {
+function FieldsValueCell(props: { address: number, dstype: string, bytelength: number, value: string, mode: ByteMode }) {
     const { setFieldValue } = useMachineStore();
-    const maxLen = props.dstype === 'Fullword' ? 8 : props.dstype === 'Halfword' ? 4 : props.bytelength;
-    const isHex = props.dstype === 'Fullword' || props.dstype === 'Halfword';
+    // Fullword/Halfword are the only types this hex/dec/bin toggle applies to - Character
+    // Length is always free text, unaffected by it.
+    const isNumericType = props.dstype === 'Fullword' || props.dstype === 'Halfword';
+    const bits = props.dstype === 'Fullword' ? 32 : 16;
+    const maxValue = props.dstype === 'Fullword' ? 0xFFFFFFFF : 0xFFFF;
+    const maxLen = !isNumericType
+        ? props.bytelength
+        : props.mode === 'dec' ? String(maxValue).length
+        : props.mode === 'bin' ? bits
+        : bits / 4;
 
     const [text, setText] = useState(props.value);
     const [focused, setFocused] = useState(false);
 
     // Same edit-anywhere-without-reverting fix as RegisterCell/MemoryByteCell: keep whatever's
-    // typed verbatim while focused, and only resync to the freshly-read value on blur or when
-    // it changes elsewhere (Run/Step/Clear).
+    // typed verbatim while focused, and only resync to the freshly-read value on blur, when it
+    // changes elsewhere (Run/Step/Clear), or when the display mode itself changes.
     useEffect(() => {
         if (!focused) setText(props.value);
     }, [props.value, focused]);
 
     const onChange = (evt: ChangeEvent<HTMLInputElement>) => {
         let raw = evt.target.value;
-        if (isHex) raw = raw.toUpperCase();
         if (raw.length > maxLen) return;
-        if (isHex && !/^[0-9A-F]*$/.test(raw)) return;
+
+        if (!isNumericType) {
+            setText(raw);
+            setFieldValue(props.address, props.dstype, props.bytelength, raw);
+            return;
+        }
+
+        // setFieldValue always expects hex (see MachineStore.ts), so dec/bin input gets
+        // converted to hex here before being sent, same as MemoryByteCell/RegisterCell do for
+        // their own non-hex display modes.
+        let hexRaw: string;
+        if (props.mode === 'dec') {
+            if (!/^[0-9]*$/.test(raw)) return;
+            if (raw.length && parseInt(raw, 10) > maxValue) return;
+            hexRaw = raw.length ? parseInt(raw, 10).toString(16) : '';
+        } else if (props.mode === 'bin') {
+            if (!/^[01]*$/.test(raw)) return;
+            hexRaw = raw.length ? parseInt(raw, 2).toString(16) : '';
+        } else {
+            raw = raw.toUpperCase();
+            if (!/^[0-9A-F]*$/.test(raw)) return;
+            hexRaw = raw;
+        }
 
         setText(raw);
-        setFieldValue(props.address, props.dstype, props.bytelength, raw);
+        setFieldValue(props.address, props.dstype, props.bytelength, hexRaw);
     };
 
     return (
         <div style={{ display: 'flex', alignItems: 'center' }}>
-            {isHex && <span style={{ color: DIM, fontFamily: MONO, fontSize: 12, paddingLeft: 4 }}>0x</span>}
+            {isNumericType && props.mode === 'hex' && <span style={{ color: DIM, fontFamily: MONO, fontSize: 12, paddingLeft: 4 }}>0x</span>}
             <input
                 value={text}
                 onChange={onChange}
@@ -631,10 +677,11 @@ function formatByte(mode: ByteMode, value: number): string {
     }
 }
 
-function ByteModeToggle(props: { mode: ByteMode, onChange: (mode: ByteMode) => void }) {
+function ByteModeToggle(props: { mode: ByteMode, onChange: (mode: ByteMode) => void, modes?: readonly ByteMode[] }) {
+    const modes = props.modes ?? BYTE_MODES;
     return (
         <div style={{ display: 'flex', gap: 2 }}>
-            {BYTE_MODES.map(m => (
+            {modes.map(m => (
                 <button
                     key={m}
                     onClick={() => props.onChange(m)}
@@ -655,9 +702,11 @@ function ByteModeToggle(props: { mode: ByteMode, onChange: (mode: ByteMode) => v
 }
 
 // Bytes-per-row steps the memory grid can switch between, and the table's minimum width at
-// each step (roughly enough for an 18%-wide address column plus ~28px per byte column).
+// each step: the fixed 70px address column (MEMORY_ADDRESS_COL_WIDTH) plus ~23px per byte
+// column, so each step keeps roughly the same per-column width as the others.
+const MEMORY_ADDRESS_COL_WIDTH = 70;
 const MEMORY_ROW_STEPS = [32, 16, 8, 4, 2] as const;
-const MEMORY_ROW_MIN_WIDTH: Record<number, number> = { 2: 70, 4: 120, 8: 230, 16: 450, 32: 900 };
+const MEMORY_ROW_MIN_WIDTH: Record<number, number> = { 2: 115, 4: 165, 8: 255, 16: 440, 32: 810 };
 
 function MemoryPanel() {
     const { machine } = useMachineStore();
@@ -732,7 +781,7 @@ function MemoryPanel() {
                             <table style={{ width: '100%', minWidth: MEMORY_ROW_MIN_WIDTH[bytesPerRow], tableLayout: 'fixed', borderCollapse: 'collapse' }}>
                                 <tbody>
                                     <tr>
-                                        <th style={{ width: '18%', textAlign: 'left', color: 'white', fontFamily: UI_FONT, fontSize: 12, fontWeight: 700, padding: '4px 8px', background: TABLE_HEADER_BG, border: BORDER }}>Address</th>
+                                        <th style={{ width: MEMORY_ADDRESS_COL_WIDTH, textAlign: 'left', color: 'white', fontFamily: UI_FONT, fontSize: 12, fontWeight: 700, padding: '4px 8px', background: TABLE_HEADER_BG, border: BORDER }}>Address</th>
                                         <th colSpan={bytesPerRow} style={{ textAlign: 'left', color: 'white', fontFamily: UI_FONT, fontSize: 12, fontWeight: 700, padding: '4px 8px', background: TABLE_HEADER_BG, border: BORDER }}>Content</th>
                                     </tr>
                                     {rows.map((row, i) => {
@@ -820,7 +869,7 @@ function PanelFrame(props: { children: ReactNode }) {
 
 function PanelHeader(props: { children: ReactNode }) {
     return (
-        <div style={{ display: 'flex', gap: 16, padding: '6px 8px', background: PANEL_BG, borderBottom: BORDER, flexShrink: 0 }}>
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 16, rowGap: 6, padding: '6px 8px', background: PANEL_BG, borderBottom: BORDER, flexShrink: 0 }}>
             {props.children}
         </div>
     );
