@@ -1,4 +1,4 @@
-import { ChangeEvent, ReactNode, useEffect, useState } from 'react';
+import { ChangeEvent, PointerEvent as ReactPointerEvent, ReactNode, useEffect, useRef, useState } from 'react';
 import useMachineStore from './MachineStore';
 import { RegisterName } from '../../src/IMachineState';
 import { DSinterface } from '../../src/ParserInterfaces';
@@ -14,7 +14,89 @@ const TEXT = '#CCCCCC';
 const MONO = "'Roboto Mono', Consolas, monospace";
 const UI_FONT = "'Inter', sans-serif";
 
+// How far the column/row split can be dragged toward either edge, as a fraction of the
+// grid's own size - keeps every pane from ever being resized down to nothing.
+const MIN_FRAC = 0.12;
+const MAX_FRAC = 0.88;
+const clampFrac = (v: number) => Math.min(MAX_FRAC, Math.max(MIN_FRAC, v));
+
+// 'col' drags the single shared column boundary. 'rowLeft'/'rowRight' each drag only their own
+// column's row boundary independently. 'both' (only reachable when the two row boundaries are
+// aligned) drags the column boundary and both row boundaries together.
+type DragMode = 'col' | 'rowLeft' | 'rowRight' | 'both';
+const ALIGNED_EPSILON = 0.002;
+// While dragging one row boundary within this fraction of the other's position, snap to match
+// it exactly - makes it easy to land the two back in alignment (which is what unlocks the
+// center handle) instead of having to nudge the pointer pixel-by-pixel.
+const SNAP_THRESHOLD = 0.02;
+
 export default function RunScreen() {
+    const gridRef = useRef<HTMLDivElement>(null);
+    const dragMode = useRef<DragMode | null>(null);
+    // Mirrors dragMode.current into state purely so the handles can render themselves visible
+    // while actively being dragged (the ref alone doesn't trigger a re-render).
+    const [activeDrag, setActiveDrag] = useState<DragMode | null>(null);
+    // Fraction of the grid's width given to the left column (Code/JSON) - shared by both rows,
+    // so the vertical boundary is always one continuous bar with no gap between rows.
+    const [colFrac, setColFrac] = useState(1 / 2.55);
+    // Each column gets its own independent row split.
+    const [rowFracLeft, setRowFracLeft] = useState(0.5);
+    const [rowFracRight, setRowFracRight] = useState(0.5);
+    // Refs mirroring the two row fractions so the pointermove handler below (registered once,
+    // via an empty-deps effect) can always read the OTHER row's latest value for snapping,
+    // instead of whatever was captured in its closure at mount time.
+    const rowFracLeftRef = useRef(rowFracLeft);
+    const rowFracRightRef = useRef(rowFracRight);
+    useEffect(() => { rowFracLeftRef.current = rowFracLeft; }, [rowFracLeft]);
+    useEffect(() => { rowFracRightRef.current = rowFracRight; }, [rowFracRight]);
+    // The center handle only exists to drag both row boundaries (and the column boundary) at
+    // once, which only makes sense while they're already lined up into one continuous bar.
+    const rowsAligned = Math.abs(rowFracLeft - rowFracRight) < ALIGNED_EPSILON;
+    // Hovering the (invisible) center handle should light up all three boundaries it controls.
+    const [centerHovered, setCenterHovered] = useState(false);
+
+    useEffect(() => {
+        const onMove = (evt: PointerEvent) => {
+            if (!dragMode.current || !gridRef.current) return;
+            const rect = gridRef.current.getBoundingClientRect();
+            const mode = dragMode.current;
+
+            if (mode === 'col' || mode === 'both') {
+                setColFrac(clampFrac((evt.clientX - rect.left) / rect.width));
+            }
+            if (mode === 'rowLeft') {
+                let frac = clampFrac((evt.clientY - rect.top) / rect.height);
+                if (Math.abs(frac - rowFracRightRef.current) < SNAP_THRESHOLD) frac = rowFracRightRef.current;
+                setRowFracLeft(frac);
+            } else if (mode === 'rowRight') {
+                let frac = clampFrac((evt.clientY - rect.top) / rect.height);
+                if (Math.abs(frac - rowFracLeftRef.current) < SNAP_THRESHOLD) frac = rowFracLeftRef.current;
+                setRowFracRight(frac);
+            } else if (mode === 'both') {
+                const frac = clampFrac((evt.clientY - rect.top) / rect.height);
+                setRowFracLeft(frac);
+                setRowFracRight(frac);
+            }
+        };
+        const onUp = () => {
+            dragMode.current = null;
+            setActiveDrag(null);
+        };
+
+        window.addEventListener('pointermove', onMove);
+        window.addEventListener('pointerup', onUp);
+        return () => {
+            window.removeEventListener('pointermove', onMove);
+            window.removeEventListener('pointerup', onUp);
+        };
+    }, []);
+
+    const startDrag = (mode: DragMode) => (evt: ReactPointerEvent) => {
+        evt.preventDefault();
+        dragMode.current = mode;
+        setActiveDrag(mode);
+    };
+
     return (
         <div style={{
             width: '100%',
@@ -24,24 +106,84 @@ export default function RunScreen() {
             display: 'flex',
             flexDirection: 'column',
             overflow: 'hidden',
+            outline: BORDER,
+            outlineOffset: '-1px',
         }}>
             <Toolbar/>
-            <div style={{
-                flex: '1 1 auto',
-                minHeight: 0,
-                display: 'grid',
-                gridTemplateColumns: '1fr 1.55fr',
-                gridTemplateRows: '1fr 1fr',
-                gap: 6,
-                padding: 6,
-                boxSizing: 'border-box',
-            }}>
-                <CodePanel/>
-                <RegistersPanel/>
-                <FieldsPanel/>
-                <MemoryPanel/>
+            <div
+                ref={gridRef}
+                style={{
+                    flex: '1 1 auto',
+                    minHeight: 0,
+                    position: 'relative',
+                    display: 'flex',
+                    padding: 6,
+                    boxSizing: 'border-box',
+                }}
+            >
+                <div style={{ width: `${colFrac * 100}%`, minWidth: 0, display: 'flex', flexDirection: 'column', boxSizing: 'border-box' }}>
+                    <div style={{ height: `${rowFracLeft * 100}%`, minHeight: 0, paddingRight: 3, paddingBottom: 3, boxSizing: 'border-box' }}><CodePanel/></div>
+                    <div style={{ height: `${(1 - rowFracLeft) * 100}%`, minHeight: 0, paddingRight: 3, paddingTop: 3, boxSizing: 'border-box' }}><FieldsPanel/></div>
+                </div>
+                <div style={{ width: `${(1 - colFrac) * 100}%`, minWidth: 0, display: 'flex', flexDirection: 'column', boxSizing: 'border-box' }}>
+                    <div style={{ height: `${rowFracRight * 100}%`, minHeight: 0, paddingLeft: 3, paddingBottom: 3, boxSizing: 'border-box' }}><RegistersPanel/></div>
+                    <div style={{ height: `${(1 - rowFracRight) * 100}%`, minHeight: 0, paddingLeft: 3, paddingTop: 3, boxSizing: 'border-box' }}><MemoryPanel/></div>
+                </div>
+
+                <ResizeDivider orientation="col" frac={colFrac} active={activeDrag === 'col' || activeDrag === 'both'} forceVisible={centerHovered} onPointerDown={startDrag('col')}/>
+                <ResizeDivider orientation="row" frac={rowFracLeft} spanStart={0} spanEnd={colFrac} active={activeDrag === 'rowLeft' || activeDrag === 'both'} forceVisible={centerHovered} onPointerDown={startDrag('rowLeft')}/>
+                <ResizeDivider orientation="row" frac={rowFracRight} spanStart={colFrac} spanEnd={1} active={activeDrag === 'rowRight' || activeDrag === 'both'} forceVisible={centerHovered} onPointerDown={startDrag('rowRight')}/>
+                {rowsAligned && <CenterHandle colFrac={colFrac} rowFrac={rowFracLeft} onPointerDown={startDrag('both')} onHoverChange={setCenterHovered}/>}
             </div>
         </div>
+    );
+}
+
+function ResizeDivider(props: { orientation: 'col' | 'row', frac: number, spanStart?: number, spanEnd?: number, active: boolean, forceVisible: boolean, onPointerDown: (evt: ReactPointerEvent) => void }) {
+    const isCol = props.orientation === 'col';
+    const [hovered, setHovered] = useState(false);
+    const visible = hovered || props.active || props.forceVisible;
+    const start = props.spanStart ?? 0;
+    const end = props.spanEnd ?? 1;
+
+    return (
+        <div
+            onPointerDown={props.onPointerDown}
+            onPointerEnter={() => setHovered(true)}
+            onPointerLeave={() => setHovered(false)}
+            style={{
+                position: 'absolute',
+                zIndex: 2,
+                cursor: isCol ? 'col-resize' : 'row-resize',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                ...(isCol
+                    ? { top: 0, bottom: 0, left: `calc(${props.frac * 100}% - 4px)`, width: 8 }
+                    : { left: `${start * 100}%`, width: `${(end - start) * 100}%`, top: `calc(${props.frac * 100}% - 4px)`, height: 8 }),
+            }}
+        >
+            <div style={{ background: ACCENT, opacity: visible ? 1 : 0, transition: 'opacity 0.1s', ...(isCol ? { width: 2, height: '100%' } : { height: 2, width: '100%' }) }}/>
+        </div>
+    );
+}
+
+function CenterHandle(props: { colFrac: number, rowFrac: number, onPointerDown: (evt: ReactPointerEvent) => void, onHoverChange: (hovered: boolean) => void }) {
+    return (
+        <div
+            onPointerDown={props.onPointerDown}
+            onPointerEnter={() => props.onHoverChange(true)}
+            onPointerLeave={() => props.onHoverChange(false)}
+            style={{
+                position: 'absolute',
+                zIndex: 3,
+                left: `calc(${props.colFrac * 100}% - 7px)`,
+                top: `calc(${props.rowFrac * 100}% - 7px)`,
+                width: 14,
+                height: 14,
+                cursor: 'move',
+            }}
+        />
     );
 }
 
@@ -56,13 +198,13 @@ function Toolbar() {
             alignItems: 'center',
             padding: '6px 8px',
             background: PANEL_BG,
-            borderBottom: BORDER,
+            borderBottom: '2px solid #333333',
             flexShrink: 0,
         }}>
             <div style={{ display: 'flex', gap: 6 }}>
-                <ToolbarButton label={running ? 'Stop' : 'Run'} onClick={toggleRun}/>
-                <ToolbarButton label="Step" onClick={runInterpreterSBS} disabled={running}/>
-                <ToolbarButton label="Clear" onClick={clearFunc} color="#CC3E44"/>
+                <ToolbarButton label={running ? 'Stop' : 'Run'} icon={<PlayIcon/>} onClick={toggleRun}/>
+                <ToolbarButton label="Step" icon={<StepIcon/>} onClick={runInterpreterSBS} disabled={running}/>
+                <ToolbarButton label="Clear" icon={<TrashIcon/>} onClick={clearFunc} color="#CC3E44"/>
             </div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                 <span style={{ color: 'white', fontSize: 10, fontFamily: UI_FONT, textTransform: 'uppercase' }}>PSW:</span>
@@ -74,23 +216,58 @@ function Toolbar() {
     );
 }
 
-function ToolbarButton(props: { label: string, onClick: () => void, disabled?: boolean, color?: string }) {
+function ToolbarButton(props: { label: string, icon: ReactNode, onClick: () => void, disabled?: boolean, color?: string }) {
     return (
         <button
             onClick={props.onClick}
             disabled={props.disabled}
             style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: 6,
                 background: PANEL_BG,
                 color: props.color ?? 'white',
                 border: BORDER,
-                borderRadius: 2,
+                borderRadius: 4,
                 padding: '4px 10px',
                 fontSize: 12,
                 fontFamily: UI_FONT,
                 cursor: props.disabled ? 'default' : 'pointer',
                 opacity: props.disabled ? 0.5 : 1,
             }}
-        >{props.label}</button>
+        >
+            {props.icon}
+            {props.label}
+        </button>
+    );
+}
+
+// Small self-contained SVG glyphs (no icon font/library dependency) - each uses `currentColor`
+// so it automatically matches whatever `color` the surrounding ToolbarButton is given.
+function PlayIcon() {
+    return (
+        <svg width="10" height="10" viewBox="0 0 16 16" fill="none">
+            <path d="M3 1.5 L14 8 L3 14.5 Z" fill="currentColor"/>
+        </svg>
+    );
+}
+
+function StepIcon() {
+    return (
+        <svg width="12" height="10" viewBox="0 0 20 16" fill="none">
+            <rect x="0" y="1" width="2.2" height="14" fill="currentColor"/>
+            <path d="M6 1.5 L18 8 L6 14.5 Z" fill="currentColor"/>
+        </svg>
+    );
+}
+
+function TrashIcon() {
+    return (
+        <svg width="11" height="11" viewBox="0 0 16 16" fill="none">
+            <path d="M2 4H14M6 4V2H10V4M4 4L4.75 14H11.25L12 4" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round"/>
+            <line x1="6.5" y1="6.5" x2="6.5" y2="11.5" stroke="currentColor" strokeWidth="1.1" strokeLinecap="round"/>
+            <line x1="9.5" y1="6.5" x2="9.5" y2="11.5" stroke="currentColor" strokeWidth="1.1" strokeLinecap="round"/>
+        </svg>
     );
 }
 
@@ -107,7 +284,10 @@ function CodePanel() {
     }, [tab, machine.wto.length]);
     const hasNewWto = machine.wto.length > seenWtoLength;
 
-    const lines = machine.rawCode ? machine.rawCode.split('\n') : [];
+    // Trailing whitespace is meaningless visually but, since it renders with `white-space: pre`,
+    // it still pads out the row's content width - which was forcing a horizontal scrollbar with
+    // nothing visible to justify it.
+    const lines = machine.rawCode ? machine.rawCode.split('\n').map(line => line.trimEnd()) : [];
 
     let currentLineIdx = -1;
     let idx = machine.psw;
@@ -132,9 +312,18 @@ function CodePanel() {
             <PanelBody>
                 {tab === 'CODE'
                     ? (lines.length
-                        ? lines.map((line, i) => (
-                            <CodeLineRow key={i} lineNum={machine.hiStart + i + 1} text={line} highlighted={i === currentLineIdx}/>
-                        ))
+                        ? (
+                            // inline-block + minWidth:'100%' lets this grow to the widest line's
+                            // natural (max-content) width when a line is too long to fit, rather
+                            // than staying pinned to the panel's own width - otherwise each row's
+                            // highlight background would stop at the panel's edge instead of
+                            // spanning all the way to where horizontal scrolling actually ends.
+                            <div style={{ display: 'inline-block', minWidth: '100%' }}>
+                                {lines.map((line, i) => (
+                                    <CodeLineRow key={i} lineNum={machine.hiStart + i + 1} text={line} highlighted={i === currentLineIdx}/>
+                                ))}
+                            </div>
+                        )
                         : <EmptyState text="No code loaded"/>)
                     : <pre style={{ margin: 0, color: 'white', fontFamily: MONO, fontSize: 12, whiteSpace: 'pre-wrap' }}>{machine.wto || ''}</pre>
                 }
@@ -151,7 +340,7 @@ function CodePanel() {
 
 function CodeLineRow(props: { lineNum: number, text: string, highlighted: boolean }) {
     return (
-        <div style={{ display: 'flex', gap: 11, padding: '0 8px', background: props.highlighted ? ACCENT : 'transparent' }}>
+        <div style={{ display: 'flex', width: '100%', boxSizing: 'border-box', gap: 11, padding: '0 8px', background: props.highlighted ? ACCENT : 'transparent' }}>
             <div style={{ color: props.highlighted ? 'white' : DIM, fontFamily: MONO, fontSize: 12, lineHeight: '22px', textAlign: 'right', minWidth: 28 }}>
                 {props.lineNum}
             </div>
@@ -160,14 +349,35 @@ function CodeLineRow(props: { lineNum: number, text: string, highlighted: boolea
     );
 }
 
+// Register cell minimum width used to decide how many columns fit. Kept as a divisor of 16
+// (8/4/2/1) so the grid never ends up with an uneven, ragged last row.
+const REGISTER_CELL_MIN_WIDTH = 110;
+const REGISTER_COLUMN_STEPS = [8, 4, 2, 1];
+
 function RegistersPanel() {
+    const gridRef = useRef<HTMLDivElement>(null);
+    const [columns, setColumns] = useState(4);
+
+    useEffect(() => {
+        const el = gridRef.current;
+        if (!el) return;
+
+        const observer = new ResizeObserver(entries => {
+            const width = entries[0].contentRect.width;
+            const fit = REGISTER_COLUMN_STEPS.find(n => width >= REGISTER_CELL_MIN_WIDTH * n);
+            setColumns(fit ?? 1);
+        });
+        observer.observe(el);
+        return () => observer.disconnect();
+    }, []);
+
     return (
         <PanelFrame>
             <PanelHeader>
                 <PanelLabel text="Registers"/>
             </PanelHeader>
             <PanelBody>
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 8 }}>
+                <div ref={gridRef} style={{ display: 'grid', gridTemplateColumns: `repeat(${columns}, 1fr)`, gap: 8 }}>
                     {Array.from({ length: 16 }, (_, i) => <RegisterCell key={i} index={i}/>)}
                 </div>
             </PanelBody>
@@ -202,8 +412,8 @@ function RegisterCell(props: { index: number }) {
     };
 
     return (
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', background: PANEL_BG, border: BORDER, padding: '6px 10px' }}>
-            <label htmlFor={label} style={{ color: TEXT, fontFamily: MONO, fontSize: 12 }}>{label}</label>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, minWidth: 0, background: PANEL_BG, border: BORDER, padding: '6px 10px', boxSizing: 'border-box' }}>
+            <label htmlFor={label} style={{ flexShrink: 0, color: TEXT, fontFamily: MONO, fontSize: 12 }}>{label}</label>
             <input
                 id={label}
                 name={label}
@@ -211,7 +421,7 @@ function RegisterCell(props: { index: number }) {
                 onChange={onChange}
                 onFocus={() => setFocused(true)}
                 onBlur={() => setFocused(false)}
-                style={{ background: 'transparent', border: 'none', color: 'white', fontFamily: MONO, fontSize: 12, textAlign: 'right', width: 80 }}
+                style={{ flex: '1 1 auto', minWidth: 0, background: 'transparent', border: 'none', color: 'white', fontFamily: MONO, fontSize: 12, textAlign: 'right' }}
             />
         </div>
     );
@@ -219,13 +429,13 @@ function RegisterCell(props: { index: number }) {
 
 function FieldsPanel() {
     const { machine } = useMachineStore();
-    const [tab, setTab] = useState<'JSON' | 'FIELDS'>('JSON');
+    const [tab, setTab] = useState<'JSON' | 'FIELDS'>('FIELDS');
 
     return (
         <PanelFrame>
             <PanelHeader>
-                <TabButton label="JSON" active={tab === 'JSON'} onClick={() => setTab('JSON')}/>
                 <TabButton label="Fields" active={tab === 'FIELDS'} onClick={() => setTab('FIELDS')}/>
+                <TabButton label="JSON" active={tab === 'JSON'} onClick={() => setTab('JSON')}/>
             </PanelHeader>
             <PanelBody>
                 {tab === 'JSON'
@@ -250,6 +460,8 @@ function FieldsTable() {
                 <tr>
                     <TableHeaderCell text="Field"/>
                     <TableHeaderCell text="Type"/>
+                    <TableHeaderCell text="Bytelen"/>
+                    <TableHeaderCell text="Offset"/>
                     <TableHeaderCell text="Value"/>
                 </tr>
                 {rows.map((row, i) => <FieldsRow key={i} base={row.base} field={row.field} mem={mem}/>)}
@@ -280,18 +492,66 @@ function FieldsRow(props: { base: number, field: DSinterface, mem: Memory }) {
 
     return (
         <tr>
-            <td style={{ color: TEXT, fontFamily: MONO, fontSize: 12, padding: '4px 8px', border: BORDER }}>{props.field.Name}</td>
+            <td style={{ color: TEXT, fontFamily: MONO, fontSize: 12, padding: '4px 8px', border: BORDER }}>{props.field.Name || '*FILLER*'}</td>
             <td style={{ color: TEXT, fontFamily: MONO, fontSize: 12, padding: '4px 8px', border: BORDER }}>{props.field.DStype}</td>
-            <td style={{ color: 'white', fontFamily: MONO, fontSize: 12, padding: '4px 8px', border: BORDER }}>{value}</td>
+            <td style={{ color: TEXT, fontFamily: MONO, fontSize: 12, padding: '4px 8px', border: BORDER }}>{props.field.bytelength ?? 'N/A'}</td>
+            <td style={{ color: TEXT, fontFamily: MONO, fontSize: 12, padding: '4px 8px', border: BORDER }}>{props.field.offset}</td>
+            <td style={{ padding: 2, border: BORDER, boxSizing: 'border-box' }}>
+                <FieldsValueCell address={props.base + props.field.offset} dstype={type} bytelength={props.field.bytelength} value={value}/>
+            </td>
         </tr>
     );
 }
 
+function FieldsValueCell(props: { address: number, dstype: string, bytelength: number, value: string }) {
+    const { setFieldValue } = useMachineStore();
+    const maxLen = props.dstype === 'Fullword' ? 8 : props.dstype === 'Halfword' ? 4 : props.bytelength;
+    const isHex = props.dstype === 'Fullword' || props.dstype === 'Halfword';
+
+    const [text, setText] = useState(props.value);
+    const [focused, setFocused] = useState(false);
+
+    // Same edit-anywhere-without-reverting fix as RegisterCell/MemoryByteCell: keep whatever's
+    // typed verbatim while focused, and only resync to the freshly-read value on blur or when
+    // it changes elsewhere (Run/Step/Clear).
+    useEffect(() => {
+        if (!focused) setText(props.value);
+    }, [props.value, focused]);
+
+    const onChange = (evt: ChangeEvent<HTMLInputElement>) => {
+        let raw = evt.target.value;
+        if (isHex) raw = raw.toUpperCase();
+        if (raw.length > maxLen) return;
+        if (isHex && !/^[0-9A-F]*$/.test(raw)) return;
+
+        setText(raw);
+        setFieldValue(props.address, props.dstype, props.bytelength, raw);
+    };
+
+    return (
+        <input
+            value={text}
+            onChange={onChange}
+            onFocus={() => setFocused(true)}
+            onBlur={() => setFocused(false)}
+            style={{ width: '100%', minWidth: 0, boxSizing: 'border-box', background: 'transparent', border: 'none', color: 'white', fontFamily: MONO, fontSize: 12 }}
+        />
+    );
+}
+
 function MemoryPanel() {
-    const { machine, setMem } = useMachineStore();
+    const { machine } = useMachineStore();
     const memory = machine.memory.memory;
     const addresses = Object.keys(memory);
     const [page, setPage] = useState<string>('');
+
+    // dsectParsed[i][0] is each DSECT's own header entry - its `offset` is the base address
+    // that entire DSECT was allocated at (see allocateMemory in AsmViewProvider), and its
+    // `Name` is the DSECT's name, so this maps each memory block back to the DSECT it holds.
+    const dsectNameByAddress = new Map<number, string>();
+    machine.dsectParsed.forEach(dsect => {
+        if (dsect[0]) dsectNameByAddress.set(dsect[0].offset, dsect[0].Name);
+    });
     const activePage = addresses.includes(page) ? page : addresses[0];
     const toDisplay = activePage ? memory[parseInt(activePage, 10)] : [];
 
@@ -312,7 +572,10 @@ function MemoryPanel() {
                         onChange={(evt) => setPage(evt.target.value)}
                         style={{ background: PANEL_BG, color: 'white', border: BORDER, fontSize: 11, fontFamily: MONO }}
                     >
-                        {addresses.map(addr => <option key={addr} value={addr}>0x{parseInt(addr).toString(16).toUpperCase()}</option>)}
+                        {addresses.map(addr => {
+                            const name = dsectNameByAddress.get(parseInt(addr, 10));
+                            return <option key={addr} value={addr}>{name || `0x${parseInt(addr).toString(16).toUpperCase()}`}</option>;
+                        })}
                     </select>
                 )}
             </div>
@@ -320,32 +583,24 @@ function MemoryPanel() {
                 {rows.length === 0
                     ? <EmptyState text="No memory allocated"/>
                     : (
-                        <table style={{ width: '100%', borderCollapse: 'collapse' }}>
+                        <table style={{ width: '100%', minWidth: 450, tableLayout: 'fixed', borderCollapse: 'collapse' }}>
                             <tbody>
                                 <tr>
-                                    <TableHeaderCell text="Address"/>
+                                    <th style={{ width: '18%', textAlign: 'left', color: 'white', fontFamily: UI_FONT, fontSize: 12, fontWeight: 700, padding: '4px 8px', background: TABLE_HEADER_BG, border: BORDER }}>Address</th>
                                     <th colSpan={16} style={{ textAlign: 'left', color: 'white', fontFamily: UI_FONT, fontSize: 12, fontWeight: 700, padding: '4px 8px', background: TABLE_HEADER_BG, border: BORDER }}>Content</th>
                                 </tr>
                                 {rows.map((row, i) => {
                                     const addr = parseInt(activePage, 10) + 16 * i;
                                     return (
                                         <tr key={i}>
-                                            <th style={{ textAlign: 'left', color: 'white', fontFamily: MONO, fontSize: 12, fontWeight: 400, padding: '4px 8px', border: BORDER }}>
+                                            <th style={{ textAlign: 'left', color: 'white', fontFamily: MONO, fontSize: 12, fontWeight: 400, padding: '4px 8px', border: BORDER, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                                                 0x{addr.toString(16).toUpperCase()}
                                             </th>
-                                            {row.map((val, col) => {
-                                                let value = val.toString(16).toUpperCase();
-                                                if (value.length === 1) value = '0' + value;
-                                                return (
-                                                    <td key={col} style={{ padding: 4, border: BORDER }}>
-                                                        <input
-                                                            value={value}
-                                                            onChange={(evt) => setMem(Number(activePage), i * 16 + col, evt.target.value)}
-                                                            style={{ width: 24, background: 'transparent', border: 'none', color: 'white', fontFamily: MONO, fontSize: 12, textAlign: 'center' }}
-                                                        />
-                                                    </td>
-                                                );
-                                            })}
+                                            {row.map((val, col) => (
+                                                <td key={col} style={{ padding: 2, border: BORDER, boxSizing: 'border-box' }}>
+                                                    <MemoryByteCell page={Number(activePage)} idx={i * 16 + col} value={val}/>
+                                                </td>
+                                            ))}
                                         </tr>
                                     );
                                 })}
@@ -358,9 +613,42 @@ function MemoryPanel() {
     );
 }
 
+function MemoryByteCell(props: { page: number, idx: number, value: number }) {
+    const { setMem } = useMachineStore();
+
+    const storedValue = props.value.toString(16).toUpperCase().padStart(2, '0');
+    const [text, setText] = useState(storedValue);
+    const [focused, setFocused] = useState(false);
+
+    // Same fix as RegisterCell: keep whatever's typed verbatim while focused instead of
+    // re-padding to 2 digits on every render, which would otherwise reset the cursor to the
+    // end. Resync to the canonical padded value on blur or when the byte changes elsewhere
+    // (Run/Step/Clear).
+    useEffect(() => {
+        if (!focused) setText(storedValue);
+    }, [storedValue, focused]);
+
+    const onChange = (evt: ChangeEvent<HTMLInputElement>) => {
+        const raw = evt.target.value.toUpperCase();
+        if (raw.length > 2 || !/^[0-9A-F]*$/.test(raw)) return;
+        setText(raw);
+        setMem(props.page, props.idx, raw);
+    };
+
+    return (
+        <input
+            value={text}
+            onChange={onChange}
+            onFocus={() => setFocused(true)}
+            onBlur={() => setFocused(false)}
+            style={{ width: '100%', minWidth: 0, boxSizing: 'border-box', background: 'transparent', border: 'none', color: 'white', fontFamily: MONO, fontSize: 12, textAlign: 'center' }}
+        />
+    );
+}
+
 function PanelFrame(props: { children: ReactNode }) {
     return (
-        <div style={{ display: 'flex', flexDirection: 'column', minHeight: 0, minWidth: 0, border: BORDER, overflow: 'hidden', background: PANEL_BG }}>
+        <div style={{ height: '100%', width: '100%', boxSizing: 'border-box', display: 'flex', flexDirection: 'column', minHeight: 0, minWidth: 0, border: BORDER, overflow: 'hidden', background: PANEL_BG }}>
             {props.children}
         </div>
     );
