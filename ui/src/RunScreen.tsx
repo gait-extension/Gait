@@ -1,4 +1,4 @@
-import { ChangeEvent, Fragment, PointerEvent as ReactPointerEvent, ReactNode, useEffect, useRef, useState } from 'react';
+import { ChangeEvent, Fragment, PointerEvent as ReactPointerEvent, ReactNode, RefObject, useEffect, useRef, useState } from 'react';
 import useMachineStore from './MachineStore';
 import { RegisterName } from '../../src/IMachineState';
 import { DSinterface } from '../../src/ParserInterfaces';
@@ -303,6 +303,13 @@ function CodePanel() {
         nextInstr = machine.parsedCode[machine.psw + 1];
     }
 
+    // Scroll the current PSW's line into view whenever it changes (Run/Step), so execution
+    // stays visible without the user needing to scroll manually.
+    const highlightedRowRef = useRef<HTMLDivElement>(null);
+    useEffect(() => {
+        highlightedRowRef.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    }, [currentLineIdx]);
+
     return (
         <PanelFrame>
             <PanelHeader>
@@ -320,7 +327,13 @@ function CodePanel() {
                             // spanning all the way to where horizontal scrolling actually ends.
                             <div style={{ display: 'inline-block', minWidth: '100%' }}>
                                 {lines.map((line, i) => (
-                                    <CodeLineRow key={i} lineNum={machine.hiStart + i + 1} text={line} highlighted={i === currentLineIdx}/>
+                                    <CodeLineRow
+                                        key={i}
+                                        lineNum={machine.hiStart + i + 1}
+                                        text={line}
+                                        highlighted={i === currentLineIdx}
+                                        rowRef={i === currentLineIdx ? highlightedRowRef : undefined}
+                                    />
                                 ))}
                             </div>
                         )
@@ -338,9 +351,9 @@ function CodePanel() {
     );
 }
 
-function CodeLineRow(props: { lineNum: number, text: string, highlighted: boolean }) {
+function CodeLineRow(props: { lineNum: number, text: string, highlighted: boolean, rowRef?: RefObject<HTMLDivElement | null> }) {
     return (
-        <div style={{ display: 'flex', width: '100%', boxSizing: 'border-box', gap: 11, padding: '0 8px', background: props.highlighted ? ACCENT : 'transparent' }}>
+        <div ref={props.rowRef} style={{ display: 'flex', width: '100%', boxSizing: 'border-box', gap: 11, padding: '0 8px', background: props.highlighted ? ACCENT : 'transparent' }}>
             <div style={{ color: props.highlighted ? 'white' : DIM, fontFamily: MONO, fontSize: 12, lineHeight: '22px', textAlign: 'right', minWidth: 28 }}>
                 {props.lineNum}
             </div>

@@ -73,7 +73,7 @@ HFIBDEMO RMODE ANY
          USING DSB,R11           R13 will be used to map our DSB 
 MAIN     DS    0H
 * Write Hello world                                                 
-         MVC   DSB_WTOTEXT,=C'Hello Worfld!'                            
+         MVC   DSB_WTOTEXT,=C'Hello World!'                            
          LHI   R1,12                                    
          STH   R1,DSB_WTOLEN                                        
          WTO   TEXT=DSB_WTOPARM        
