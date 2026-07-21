@@ -152,7 +152,12 @@ FLIP     DS    0H
          CR    R6,R9                                                    
          JNZ   FLIP                                                     
          BR    R14          
-*                                                                 
+*            
+* End of Fib code
+*
+* Demonstration of OC4 error below using exit, since
+* no original R13 exists in savearea   
+*                                            
 EXIT     DS    0H                                                 
          LR    R2,R13          Save area to Freemain              
          LA    R3,DSA_LEN      length to free                     

@@ -654,12 +654,35 @@ function ByteModeToggle(props: { mode: ByteMode, onChange: (mode: ByteMode) => v
     );
 }
 
+// Bytes-per-row steps the memory grid can switch between, and the table's minimum width at
+// each step (roughly enough for an 18%-wide address column plus ~28px per byte column).
+const MEMORY_ROW_STEPS = [32, 16, 8, 4, 2] as const;
+const MEMORY_ROW_MIN_WIDTH: Record<number, number> = { 2: 70, 4: 120, 8: 230, 16: 450, 32: 900 };
+
 function MemoryPanel() {
     const { machine } = useMachineStore();
     const memory = machine.memory.memory;
     const addresses = Object.keys(memory);
     const [page, setPage] = useState<string>('');
     const [mode, setMode] = useState<ByteMode>('hex');
+    const containerRef = useRef<HTMLDivElement>(null);
+    const [bytesPerRow, setBytesPerRow] = useState<number>(16);
+
+    // Measures the space actually available for the table (not the table itself, which would
+    // create a feedback loop) so it can switch from 16 to 32 bytes per row once there's enough
+    // room, instead of staying fixed at 16 and going needlessly wide/narrow.
+    useEffect(() => {
+        const el = containerRef.current;
+        if (!el) return;
+
+        const observer = new ResizeObserver(entries => {
+            const width = entries[0].contentRect.width;
+            const fit = MEMORY_ROW_STEPS.find(n => width >= MEMORY_ROW_MIN_WIDTH[n]);
+            setBytesPerRow(fit ?? 2);
+        });
+        observer.observe(el);
+        return () => observer.disconnect();
+    }, []);
 
     // dsectParsed[i][0] is each DSECT's own header entry - its `offset` is the base address
     // that entire DSECT was allocated at (see allocateMemory in AsmViewProvider), and its
@@ -673,7 +696,7 @@ function MemoryPanel() {
 
     const rows: number[][] = [];
     for (let i = 0; i < toDisplay.length; i++) {
-        const rowIdx = Math.floor(i / 16);
+        const rowIdx = Math.floor(i / bytesPerRow);
         if (!rows[rowIdx]) rows[rowIdx] = [];
         rows[rowIdx].push(toDisplay[i]);
     }
@@ -702,34 +725,36 @@ function MemoryPanel() {
                 <ByteModeToggle mode={mode} onChange={setMode}/>
             </div>
             <PanelBody>
-                {rows.length === 0
-                    ? <EmptyState text="No memory allocated"/>
-                    : (
-                        <table style={{ width: '100%', minWidth: 450, tableLayout: 'fixed', borderCollapse: 'collapse' }}>
-                            <tbody>
-                                <tr>
-                                    <th style={{ width: '18%', textAlign: 'left', color: 'white', fontFamily: UI_FONT, fontSize: 12, fontWeight: 700, padding: '4px 8px', background: TABLE_HEADER_BG, border: BORDER }}>Address</th>
-                                    <th colSpan={16} style={{ textAlign: 'left', color: 'white', fontFamily: UI_FONT, fontSize: 12, fontWeight: 700, padding: '4px 8px', background: TABLE_HEADER_BG, border: BORDER }}>Content</th>
-                                </tr>
-                                {rows.map((row, i) => {
-                                    const addr = parseInt(activePage, 10) + 16 * i;
-                                    return (
-                                        <tr key={i}>
-                                            <th style={{ textAlign: 'left', color: 'white', fontFamily: MONO, fontSize: 12, fontWeight: 400, padding: '4px 8px', border: BORDER, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                                                0x{addr.toString(16).toUpperCase()}
-                                            </th>
-                                            {row.map((val, col) => (
-                                                <td key={col} style={{ padding: 2, border: BORDER, borderRight: byteGroupBorder(col), boxSizing: 'border-box' }}>
-                                                    <MemoryByteCell page={Number(activePage)} idx={i * 16 + col} value={val} mode={mode}/>
-                                                </td>
-                                            ))}
-                                        </tr>
-                                    );
-                                })}
-                            </tbody>
-                        </table>
-                    )
-                }
+                <div ref={containerRef} style={{ width: '100%' }}>
+                    {rows.length === 0
+                        ? <EmptyState text="No memory allocated"/>
+                        : (
+                            <table style={{ width: '100%', minWidth: MEMORY_ROW_MIN_WIDTH[bytesPerRow], tableLayout: 'fixed', borderCollapse: 'collapse' }}>
+                                <tbody>
+                                    <tr>
+                                        <th style={{ width: '18%', textAlign: 'left', color: 'white', fontFamily: UI_FONT, fontSize: 12, fontWeight: 700, padding: '4px 8px', background: TABLE_HEADER_BG, border: BORDER }}>Address</th>
+                                        <th colSpan={bytesPerRow} style={{ textAlign: 'left', color: 'white', fontFamily: UI_FONT, fontSize: 12, fontWeight: 700, padding: '4px 8px', background: TABLE_HEADER_BG, border: BORDER }}>Content</th>
+                                    </tr>
+                                    {rows.map((row, i) => {
+                                        const addr = parseInt(activePage, 10) + bytesPerRow * i;
+                                        return (
+                                            <tr key={i}>
+                                                <th style={{ textAlign: 'left', color: 'white', fontFamily: MONO, fontSize: 12, fontWeight: 400, padding: '4px 8px', border: BORDER, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                                    0x{addr.toString(16).toUpperCase()}
+                                                </th>
+                                                {row.map((val, col) => (
+                                                    <td key={col} style={{ padding: 2, border: BORDER, borderRight: byteGroupBorder(col), boxSizing: 'border-box' }}>
+                                                        <MemoryByteCell page={Number(activePage)} idx={i * bytesPerRow + col} value={val} mode={mode}/>
+                                                    </td>
+                                                ))}
+                                            </tr>
+                                        );
+                                    })}
+                                </tbody>
+                            </table>
+                        )
+                    }
+                </div>
             </PanelBody>
         </PanelFrame>
     );
