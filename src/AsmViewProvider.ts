@@ -261,7 +261,11 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
         // Splits lines from entire module text input
         let dsectPlaintext = get_entire_module();
         let dsectLines = dsectPlaintext.split("\n");
-        let offsetCounter = 0;
+        // One running byte-offset counter per DSECT (indexed by dsectcounter), instead of a
+        // single counter shared across all of them - otherwise each DSECT's fields keep
+        // accumulating onto the SAME running total, and every DSECT ends up allocated a memory
+        // block sized to the combined length of every DSECT in the file instead of just its own.
+        let offsetCounters: number[] = [];
 
         //create variables for counting dsect and flag for in dsect
         let dsectcounter = 0;
@@ -291,10 +295,12 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
                 }else if(tokens[1] === "DSECT" && indsect === true){
                     indsect = true;
                     this.machineState.dsectParsed.push([]);
+                    offsetCounters.push(0);
                     dsectcounter++;
                 }else if(tokens[1] === "DSECT" && indsect === false){
                     indsect = true;
                     this.machineState.dsectParsed.push([]);
+                    offsetCounters.push(0);
                 }
                 
                 if(tokens[1] === "DC"){
@@ -374,14 +380,14 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
                     
                 }else if(indsect === true){
                     //handler for the offset counter for each DS/DC type
-                    let parsedobj = dsect_parser(dsectLines[i], offsetCounter);
+                    let parsedobj = dsect_parser(dsectLines[i], offsetCounters[dsectcounter]);
                     if(parsedobj.DStype === 'Unsupported'){
                         //do nothing
                     }else{
-                        
+
                         this.machineState.dsectParsed[dsectcounter].push(parsedobj);
-                        //add offset to counter after calculating in parser
-                        offsetCounter += this.machineState.dsectParsed[dsectcounter][this.machineState.dsectParsed[dsectcounter].length - 1].bytelength;
+                        //add offset to this DSECT's own counter after calculating in parser
+                        offsetCounters[dsectcounter] += this.machineState.dsectParsed[dsectcounter][this.machineState.dsectParsed[dsectcounter].length - 1].bytelength;
                     }
                 }
             }
@@ -395,7 +401,7 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
         //this.machineState.dsectParsed.length;
         let i = 0;
         while(i <= dsectcounter){
-            this.machineState.dsectParsed[i][0].offset = this.machineState.memory.allocateMemory(offsetCounter);
+            this.machineState.dsectParsed[i][0].offset = this.machineState.memory.allocateMemory(offsetCounters[i]);
             i++;
         }
         

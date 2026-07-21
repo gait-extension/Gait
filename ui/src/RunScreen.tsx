@@ -1,4 +1,4 @@
-import { ChangeEvent, PointerEvent as ReactPointerEvent, ReactNode, useEffect, useRef, useState } from 'react';
+import { ChangeEvent, Fragment, PointerEvent as ReactPointerEvent, ReactNode, useEffect, useRef, useState } from 'react';
 import useMachineStore from './MachineStore';
 import { RegisterName } from '../../src/IMachineState';
 import { DSinterface } from '../../src/ParserInterfaces';
@@ -452,19 +452,26 @@ function FieldsTable() {
     let mem = new Memory();
     mem.memory = machine.memory.memory;
 
-    const rows = machine.dsectParsed.flatMap(dsect => dsect.slice(1).map(field => ({ base: dsect[0].offset, field })));
-
     return (
         <table style={{ width: '100%', borderCollapse: 'collapse' }}>
             <tbody>
-                <tr>
-                    <TableHeaderCell text="Field"/>
-                    <TableHeaderCell text="Type"/>
-                    <TableHeaderCell text="Bytelen"/>
-                    <TableHeaderCell text="Offset"/>
-                    <TableHeaderCell text="Value"/>
-                </tr>
-                {rows.map((row, i) => <FieldsRow key={i} base={row.base} field={row.field} mem={mem}/>)}
+                {machine.dsectParsed.map((dsect, dsectIdx) => (
+                    <Fragment key={dsectIdx}>
+                        <tr>
+                            <td colSpan={5} style={{ color: ACCENT_TEXT, fontFamily: UI_FONT, fontSize: 11, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.05em', padding: '4px 8px' }}>
+                                {dsect[0]?.Name || `DSECT ${dsectIdx + 1}`}
+                            </td>
+                        </tr>
+                        <tr>
+                            <TableHeaderCell text="Field"/>
+                            <TableHeaderCell text="Type"/>
+                            <TableHeaderCell text="Bytelen"/>
+                            <TableHeaderCell text="Offset"/>
+                            <TableHeaderCell text="Value"/>
+                        </tr>
+                        {dsect.slice(1).map((field, i) => <FieldsRow key={i} base={dsect[0].offset} field={field} mem={mem}/>)}
+                    </Fragment>
+                ))}
             </tbody>
         </table>
     );
@@ -539,11 +546,59 @@ function FieldsValueCell(props: { address: number, dstype: string, bytelength: n
     );
 }
 
+// Each memory row is 16 bytes starting at a 4-byte-aligned address (DSECTs are always
+// allocated on 4-byte boundaries - see Memory.allocateMemory), so a byte's column index
+// within its row lines up exactly with true fullword/halfword alignment. This marks the
+// right edge of every halfword (2 bytes) and, more prominently, every fullword (4 bytes).
+function byteGroupBorder(col: number): string {
+    if (col % 4 === 3) return '2px solid #6b6b6b';
+    if (col % 2 === 1) return '1px solid #8a8a8a';
+    return BORDER;
+}
+
+const BYTE_MODES = ['hex', 'dec', 'bin', 'ascii'] as const;
+type ByteMode = typeof BYTE_MODES[number];
+const BYTE_MODE_LABELS: Record<ByteMode, string> = { hex: 'HEX', dec: 'DEC', bin: 'BIN', ascii: 'CHR' };
+const BYTE_MODE_MAXLEN: Record<ByteMode, number> = { hex: 2, dec: 3, bin: 8, ascii: 1 };
+
+function formatByte(mode: ByteMode, value: number): string {
+    switch (mode) {
+        case 'hex': return value.toString(16).toUpperCase().padStart(2, '0');
+        case 'dec': return value.toString(10).padStart(3, '0');
+        case 'bin': return value.toString(2).padStart(8, '0');
+        case 'ascii': return (value >= 32 && value <= 126) ? String.fromCharCode(value) : '.';
+    }
+}
+
+function ByteModeToggle(props: { mode: ByteMode, onChange: (mode: ByteMode) => void }) {
+    return (
+        <div style={{ display: 'flex', gap: 2 }}>
+            {BYTE_MODES.map(m => (
+                <button
+                    key={m}
+                    onClick={() => props.onChange(m)}
+                    style={{
+                        background: props.mode === m ? '#333333' : 'transparent',
+                        color: props.mode === m ? ACCENT_TEXT : DIM,
+                        border: BORDER,
+                        borderRadius: 2,
+                        padding: '2px 6px',
+                        fontSize: 10,
+                        fontFamily: UI_FONT,
+                        cursor: 'pointer',
+                    }}
+                >{BYTE_MODE_LABELS[m]}</button>
+            ))}
+        </div>
+    );
+}
+
 function MemoryPanel() {
     const { machine } = useMachineStore();
     const memory = machine.memory.memory;
     const addresses = Object.keys(memory);
     const [page, setPage] = useState<string>('');
+    const [mode, setMode] = useState<ByteMode>('hex');
 
     // dsectParsed[i][0] is each DSECT's own header entry - its `offset` is the base address
     // that entire DSECT was allocated at (see allocateMemory in AsmViewProvider), and its
@@ -564,20 +619,26 @@ function MemoryPanel() {
 
     return (
         <PanelFrame>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '6px 8px', background: PANEL_BG, borderBottom: BORDER, flexShrink: 0 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', rowGap: 6, padding: '6px 8px', background: PANEL_BG, borderBottom: BORDER, flexShrink: 0 }}>
                 <PanelLabel text="Memory"/>
-                {addresses.length > 0 && (
-                    <select
-                        value={activePage}
-                        onChange={(evt) => setPage(evt.target.value)}
-                        style={{ background: PANEL_BG, color: 'white', border: BORDER, fontSize: 11, fontFamily: MONO }}
-                    >
-                        {addresses.map(addr => {
-                            const name = dsectNameByAddress.get(parseInt(addr, 10));
-                            return <option key={addr} value={addr}>{name || `0x${parseInt(addr).toString(16).toUpperCase()}`}</option>;
-                        })}
-                    </select>
-                )}
+                <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+                    <ByteModeToggle mode={mode} onChange={setMode}/>
+                    {addresses.length > 0 && (
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                            <span style={{ color: DIM, fontSize: 11, fontFamily: UI_FONT, textTransform: 'uppercase' }}>DSECT:</span>
+                            <select
+                                value={activePage}
+                                onChange={(evt) => setPage(evt.target.value)}
+                                style={{ background: PANEL_BG, color: 'white', border: BORDER, fontSize: 11, fontFamily: MONO }}
+                            >
+                                {addresses.map(addr => {
+                                    const name = dsectNameByAddress.get(parseInt(addr, 10));
+                                    return <option key={addr} value={addr}>{name || `0x${parseInt(addr).toString(16).toUpperCase()}`}</option>;
+                                })}
+                            </select>
+                        </div>
+                    )}
+                </div>
             </div>
             <PanelBody>
                 {rows.length === 0
@@ -597,8 +658,8 @@ function MemoryPanel() {
                                                 0x{addr.toString(16).toUpperCase()}
                                             </th>
                                             {row.map((val, col) => (
-                                                <td key={col} style={{ padding: 2, border: BORDER, boxSizing: 'border-box' }}>
-                                                    <MemoryByteCell page={Number(activePage)} idx={i * 16 + col} value={val}/>
+                                                <td key={col} style={{ padding: 2, border: BORDER, borderRight: byteGroupBorder(col), boxSizing: 'border-box' }}>
+                                                    <MemoryByteCell page={Number(activePage)} idx={i * 16 + col} value={val} mode={mode}/>
                                                 </td>
                                             ))}
                                         </tr>
@@ -613,26 +674,43 @@ function MemoryPanel() {
     );
 }
 
-function MemoryByteCell(props: { page: number, idx: number, value: number }) {
+function MemoryByteCell(props: { page: number, idx: number, value: number, mode: ByteMode }) {
     const { setMem } = useMachineStore();
 
-    const storedValue = props.value.toString(16).toUpperCase().padStart(2, '0');
+    const storedValue = formatByte(props.mode, props.value);
     const [text, setText] = useState(storedValue);
     const [focused, setFocused] = useState(false);
 
     // Same fix as RegisterCell: keep whatever's typed verbatim while focused instead of
-    // re-padding to 2 digits on every render, which would otherwise reset the cursor to the
-    // end. Resync to the canonical padded value on blur or when the byte changes elsewhere
-    // (Run/Step/Clear).
+    // re-formatting on every render, which would otherwise reset the cursor to the end.
+    // Resync to the canonical formatted value on blur, when the byte changes elsewhere
+    // (Run/Step/Clear), or when the display mode itself changes.
     useEffect(() => {
         if (!focused) setText(storedValue);
     }, [storedValue, focused]);
 
     const onChange = (evt: ChangeEvent<HTMLInputElement>) => {
-        const raw = evt.target.value.toUpperCase();
-        if (raw.length > 2 || !/^[0-9A-F]*$/.test(raw)) return;
+        let raw = evt.target.value;
+        if (raw.length > BYTE_MODE_MAXLEN[props.mode]) return;
+
+        let byteValue: number;
+        if (props.mode === 'hex') {
+            raw = raw.toUpperCase();
+            if (!/^[0-9A-F]*$/.test(raw)) return;
+            byteValue = raw.length ? parseInt(raw, 16) : 0;
+        } else if (props.mode === 'dec') {
+            if (!/^[0-9]*$/.test(raw)) return;
+            if (raw.length && parseInt(raw, 10) > 255) return;
+            byteValue = raw.length ? parseInt(raw, 10) : 0;
+        } else if (props.mode === 'bin') {
+            if (!/^[01]*$/.test(raw)) return;
+            byteValue = raw.length ? parseInt(raw, 2) : 0;
+        } else {
+            byteValue = raw.length ? raw.charCodeAt(0) : 0;
+        }
+
         setText(raw);
-        setMem(props.page, props.idx, raw);
+        setMem(props.page, props.idx, byteValue.toString(16));
     };
 
     return (

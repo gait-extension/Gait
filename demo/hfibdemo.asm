@@ -74,7 +74,7 @@ HFIBDEMO RMODE ANY
 MAIN     DS    0H
 * Write Hello world                                                 
          MVC   DSB_WTOTEXT,=C'Hello World!'                            
-         LHI   R1,80                                    
+         LHI   R1,12                                    
          STH   R1,DSB_WTOLEN                                        
          WTO   TEXT=DSB_WTOPARM        
          DROP  R11               Drop DSB 
