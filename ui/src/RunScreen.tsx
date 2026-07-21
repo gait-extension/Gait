@@ -593,13 +593,17 @@ function FieldsValueCell(props: { address: number, dstype: string, bytelength: n
     };
 
     return (
-        <input
-            value={text}
-            onChange={onChange}
-            onFocus={() => setFocused(true)}
-            onBlur={() => setFocused(false)}
-            style={{ width: '100%', minWidth: 0, boxSizing: 'border-box', background: 'transparent', border: 'none', color: 'white', fontFamily: MONO, fontSize: 12 }}
-        />
+        <div style={{ display: 'flex', alignItems: 'center' }}>
+            {isHex && <span style={{ color: DIM, fontFamily: MONO, fontSize: 12, paddingLeft: 4 }}>0x</span>}
+            <input
+                value={text}
+                onChange={onChange}
+                onFocus={() => setFocused(true)}
+                onBlur={() => setFocused(false)}
+                style={{ width: '100%', minWidth: 0, boxSizing: 'border-box', background: 'transparent', border: 'none', color: 'white', fontFamily: MONO, fontSize: 12 }}
+            />
+        </div>
+
     );
 }
 
