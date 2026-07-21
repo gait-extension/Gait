@@ -539,9 +539,9 @@ function FieldsRow(props: { base: number, field: DSinterface, mem: Memory }) {
     const type = props.field.DStype;
 
     if (type === 'Fullword') {
-        value = props.mem.readFullword(props.base + props.field.offset).toString(16);
+        value = props.mem.readFullword(props.base + props.field.offset).toString(16).toUpperCase();
     } else if (type === 'Halfword') {
-        value = props.mem.readHalfword(props.base + props.field.offset).toString(16);
+        value = props.mem.readHalfword(props.base + props.field.offset).toString(16).toUpperCase();
     } else if (type === 'Character Length') {
         const len = props.field.bytelength;
         const base = props.base + props.field.offset;
