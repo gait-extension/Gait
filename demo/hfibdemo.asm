@@ -73,7 +73,7 @@ HFIBDEMO RMODE ANY
          USING DSB,R11           R13 will be used to map our DSB 
 MAIN     DS    0H
 * Write Hello world                                                 
-         MVC   DSB_WTOTEXT,=C'Hello World!'                            
+         MVC   DSB_WTOTEXT,=C'Hello Worfld!'                            
          LHI   R1,12                                    
          STH   R1,DSB_WTOLEN                                        
          WTO   TEXT=DSB_WTOPARM        
@@ -157,7 +157,9 @@ EXIT     DS    0H
          LR    R2,R13          Save area to Freemain              
          LA    R3,DSA_LEN      length to free                     
          L     R13,4(,R13)     Get orginal R13                    
-*                                                                 
+*             
+*
+*                                                    
          STORAGE RELEASE,LENGTH=(R3),ADDR=(R2)                    
          LM    R14,R12,12(R13) Restore caller registers           
          XR    R15,R15         Always give a Zero                 
