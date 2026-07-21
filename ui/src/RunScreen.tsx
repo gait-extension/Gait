@@ -633,9 +633,8 @@ function MemoryPanel() {
     return (
         <PanelFrame>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', rowGap: 6, padding: '6px 8px', background: PANEL_BG, borderBottom: BORDER, flexShrink: 0 }}>
-                <PanelLabel text="Memory"/>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
-                    <ByteModeToggle mode={mode} onChange={setMode}/>
+                    <PanelLabel text="Memory"/>
                     {addresses.length > 0 && (
                         <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                             <span style={{ color: DIM, fontSize: 11, fontFamily: UI_FONT, textTransform: 'uppercase' }}>DSECT:</span>
@@ -652,6 +651,7 @@ function MemoryPanel() {
                         </div>
                     )}
                 </div>
+                <ByteModeToggle mode={mode} onChange={setMode}/>
             </div>
             <PanelBody>
                 {rows.length === 0
