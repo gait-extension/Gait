@@ -1,9 +1,10 @@
 import { create } from "zustand";
-import IMachineState, { RegisterName, serializeMachine } from "../../src/IMachineState";
+import IMachineState, { RegisterName, serializeMachine, getCurrentLineIdx } from "../../src/IMachineState";
 import VsCodeApi from "./VsCodeApi";
 import { produce } from "immer";
 import _ from 'lodash';
 import Memory from '../../src/Memory';
+import useBreakpointStore from "./BreakpointStore";
 
 export interface MachineStore {
     loaded: boolean;
@@ -114,10 +115,10 @@ const useMachineStore = create<MachineStore>((_set, get) => {
 
         clearFunc: setter((state) => {
             state.running = false;
+            useBreakpointStore.getState().clearBreakpoints();
             VsCodeApi.postMessage({
                 type: 'reset-machine-state',
             });
-            
         }),
 
         stopInterpreter: setter((state) => {

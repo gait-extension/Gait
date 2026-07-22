@@ -1,7 +1,8 @@
 import { ChangeEvent, Fragment, PointerEvent as ReactPointerEvent, ReactNode, RefObject, useEffect, useRef, useState } from 'react';
 import useMachineStore from './MachineStore';
+import useBreakpointStore from './BreakpointStore';
 import useThemeStore, { getContrastColor } from './ThemeStore';
-import { RegisterName } from '../../src/IMachineState';
+import { RegisterName, getCurrentLineIdx } from '../../src/IMachineState';
 import { DSinterface } from '../../src/ParserInterfaces';
 import Memory from '../../src/Memory';
 
@@ -442,14 +443,8 @@ function CodePanel() {
     // nothing visible to justify it.
     const lines = machine.rawCode ? machine.rawCode.split('\n').map(line => line.trimEnd()) : [];
 
-    let currentLineIdx = -1;
-    let idx = machine.psw;
-    while (idx < machine.parsedCode.length && machine.parsedCode[idx].spec.format.formatName === 'Dummy') {
-        idx++;
-    }
-    if (idx < machine.parsedCode.length) {
-        currentLineIdx = machine.parsedCode[idx].codeLine.lineNum;
-    }
+    const currentLineIdx = getCurrentLineIdx(machine);
+    const { breakpoints, toggleBreakpoint } = useBreakpointStore();
 
     let nextInstr = machine.parsedCode[machine.psw];
     if (nextInstr?.codeLine.operation === 'DS') {
@@ -487,6 +482,8 @@ function CodePanel() {
                                         highlighted={i === currentLineIdx}
                                         accentColor={accentColor}
                                         rowRef={i === currentLineIdx ? highlightedRowRef : undefined}
+                                        hasBreakpoint={breakpoints.has(i)}
+                                        onToggleBreakpoint={() => toggleBreakpoint(i)}
                                     />
                                 ))}
                             </div>
@@ -505,15 +502,28 @@ function CodePanel() {
     );
 }
 
-function CodeLineRow(props: { lineNum: number, text: string, highlighted: boolean, accentColor: string, rowRef?: RefObject<HTMLDivElement | null> }) {
+function CodeLineRow(props: { lineNum: number, text: string, highlighted: boolean, accentColor: string, rowRef?: RefObject<HTMLDivElement | null>, hasBreakpoint: boolean, onToggleBreakpoint: () => void }) {
     // The highlighted line's background IS the accent color, so its text needs to pick
     // whichever of black/white actually contrasts with that specific color - a bright preset
     // (yellow, white) would make plain white text illegible otherwise.
     const highlightedTextColor = getContrastColor(props.accentColor);
     return (
         <div ref={props.rowRef} style={{ display: 'flex', width: '100%', boxSizing: 'border-box', gap: 11, padding: '0 8px', background: props.highlighted ? props.accentColor : 'transparent' }}>
-            <div style={{ color: props.highlighted ? highlightedTextColor : DIM, fontFamily: MONO, fontSize: 12, lineHeight: '22px', textAlign: 'right', minWidth: 28 }}>
-                {props.lineNum}
+            <div
+                onClick={props.onToggleBreakpoint}
+                title={props.hasBreakpoint ? 'Remove breakpoint' : 'Set breakpoint'}
+                style={{ display: 'flex', alignItems: 'center', gap: 5, cursor: 'pointer', minWidth: 28 }}
+            >
+                <div style={{
+                    width: 7,
+                    height: 7,
+                    flexShrink: 0,
+                    borderRadius: '50%',
+                    background: props.hasBreakpoint ? props.accentColor : 'transparent',
+                }}/>
+                <div style={{ flex: 1, color: props.highlighted ? highlightedTextColor : DIM, fontFamily: MONO, fontSize: 12, lineHeight: '22px', textAlign: 'right' }}>
+                    {props.lineNum}
+                </div>
             </div>
             <div style={{ color: props.highlighted ? highlightedTextColor : 'white', fontFamily: MONO, fontSize: 12, lineHeight: '22px', whiteSpace: 'pre' }}>{props.text}</div>
         </div>
@@ -1107,7 +1117,7 @@ interface TourStep { target?: string, title: string, body: string }
 const TOUR_STEPS: TourStep[] = [
     { target: 'controls', title: 'Run Controls', body: 'Run executes the loaded program continuously; clicking it again stops it mid-run. Step executes a single instruction at a time. Clear resets the registers, memory, and loaded code back to empty.' },
     { target: 'psw', title: 'Program Status Word', body: 'The index of the next instruction that will execute within the loaded code. Watch it advance as you Step or Run.' },
-    { target: 'code', title: 'Code / WTO', body: 'The Code tab shows the loaded assembly, auto-scrolling to and highlighting the instruction the PSW points at. Switch to the WTO tab to see program output - a small dot appears on the tab when there’s new output you haven’t looked at yet.' },
+    { target: 'code', title: 'Code / WTO', body: 'The Code tab shows the loaded assembly, auto-scrolling to and highlighting the instruction the PSW points at. Click on or to the left of a line number to set a breakpoint (shown as a colored dot) - Run will stop right before executing that line. Switch to the WTO tab to see program output - a small dot appears on the tab when there’s new output you haven’t looked at yet.' },
     { target: 'registers', title: 'Registers', body: 'The current value of every general-purpose register. Click a value to edit it directly, and use the HEX / DEC / BIN / CHR buttons to change how values are displayed.' },
     { target: 'fields', title: 'Fields', body: 'Every field from each loaded DSECT, grouped by DSECT name, with its type, byte length, offset, and current value - values are editable here too. Switch to the JSON tab to see the raw parsed structure instead.' },
     { target: 'memory', title: 'Memory', body: 'The raw bytes backing the selected DSECT. Use the dropdown to switch which DSECT you’re viewing, edit any byte directly, and use the HEX / DEC / BIN / CHR buttons to change the display mode. Thicker dividers mark halfword and fullword boundaries.' },

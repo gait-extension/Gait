@@ -1,5 +1,5 @@
 import * as vscode from 'vscode';
-import IMachineState, { deserializeMachine, serializeMachine } from './IMachineState';
+import IMachineState, { deserializeMachine, serializeMachine, getCurrentLineIdx } from './IMachineState';
 import { dsect_parser } from './DsectParser';
 import Memory from './Memory';
 import { csectParser } from './CsectParser';
@@ -16,12 +16,19 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
     machineState: IMachineState;
     private running: boolean;
     private loaded: boolean;
+    // Source line numbers (matching codeLine.lineNum, via getCurrentLineIdx) the user has set a
+    // breakpoint on. Kept in sync by the webview via 'set-breakpoints' - checked directly inside
+    // the run loop below rather than round-tripping through the webview per instruction, since
+    // execute() runs far faster than that round trip and would otherwise blow straight past
+    // wherever the breakpoint was by the time a stop request came back.
+    private breakpoints: Set<number>;
 
 
 
     constructor(private readonly _extensionUri: vscode.Uri) {
         this.running = false;
         this.loaded = false;
+        this.breakpoints = new Set();
         this.machineState = {
             registers: {
                 R0: 0n,
@@ -156,6 +163,11 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
                         this.running = false;
                         break;
                     }
+                case 'set-breakpoints':
+                    {
+                        this.breakpoints = new Set(data.lines);
+                        break;
+                    }
 			}
 		});
     }
@@ -203,9 +215,24 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
                 this.displayError(e as Error);
                 ranInstruction = false;
             }
-            
+
             if (this.machineState.wto.length !== wtoLen) {
                 this._view?.webview.postMessage({type: 'vm-new-wto', wto: this.machineState.wto});
+            }
+
+            // Checked here - synchronously, right in this same loop - rather than waiting on a
+            // message back from the webview, since execute() can blow through many instructions
+            // faster than a round trip to the webview and back would ever catch up. psw now
+            // points at whatever's next, so this stops with the machine left exactly as-is,
+            // right before running the breakpointed line - same state as a single Step. Reuses
+            // the same 'vm-termination' message the natural-end/Stop paths send (the webview just
+            // needs `running` flipped back off and the current machine state), just skipping the
+            // psw reset those do, since here the whole point is to *not* lose the paused position.
+            if (this.breakpoints.has(getCurrentLineIdx(this.machineState))) {
+                this.running = false;
+                this._view?.show?.(true);
+                this._view?.webview.postMessage({ type: 'vm-termination', machineState: serializeMachine(this.machineState)});
+                return;
             }
         }
         this.running = false;
