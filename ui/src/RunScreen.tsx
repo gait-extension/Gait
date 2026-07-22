@@ -1,5 +1,6 @@
 import { ChangeEvent, Fragment, PointerEvent as ReactPointerEvent, ReactNode, RefObject, useEffect, useRef, useState } from 'react';
 import useMachineStore from './MachineStore';
+import useThemeStore, { getContrastColor } from './ThemeStore';
 import { RegisterName } from '../../src/IMachineState';
 import { DSinterface } from '../../src/ParserInterfaces';
 import Memory from '../../src/Memory';
@@ -7,8 +8,6 @@ import Memory from '../../src/Memory';
 const PANEL_BG = '#1E1E1E';
 const TABLE_HEADER_BG = '#252526';
 const BORDER = '1px solid #333333';
-const ACCENT = '#A074C4';
-const ACCENT_TEXT = '#B180D7';
 const DIM = '#606060';
 const TEXT = '#CCCCCC';
 const MONO = "'Roboto Mono', Consolas, monospace";
@@ -160,6 +159,7 @@ export default function RunScreen() {
 }
 
 function ResizeDivider(props: { orientation: 'col' | 'row', frac: number, spanStart?: number, spanEnd?: number, active: boolean, forceVisible: boolean, onPointerDown: (evt: ReactPointerEvent) => void }) {
+    const { accentColor } = useThemeStore();
     const isCol = props.orientation === 'col';
     const [hovered, setHovered] = useState(false);
     const visible = hovered || props.active || props.forceVisible;
@@ -183,7 +183,7 @@ function ResizeDivider(props: { orientation: 'col' | 'row', frac: number, spanSt
                     : { left: `${start * 100}%`, width: `${(end - start) * 100}%`, top: `calc(${props.frac * 100}% - 4px)`, height: 8 }),
             }}
         >
-            <div style={{ background: ACCENT, opacity: visible ? 1 : 0, transition: 'opacity 0.1s', ...(isCol ? { width: 2, height: '100%' } : { height: 2, width: '100%' }) }}/>
+            <div style={{ background: accentColor, opacity: visible ? 1 : 0, transition: 'opacity 0.1s', ...(isCol ? { width: 2, height: '100%' } : { height: 2, width: '100%' }) }}/>
         </div>
     );
 }
@@ -209,6 +209,7 @@ function CenterHandle(props: { colFrac: number, rowFrac: number, onPointerDown: 
 
 function Toolbar() {
     const { running, runInterpreter, stopInterpreter, runInterpreterSBS, clearFunc, machine } = useMachineStore();
+    const { accentTextColor } = useThemeStore();
     const toggleRun = () => running ? stopInterpreter() : runInterpreter();
 
     return (
@@ -228,11 +229,119 @@ function Toolbar() {
             </div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                 <span style={{ color: 'white', fontSize: 10, fontFamily: UI_FONT, textTransform: 'uppercase' }}>PSW:</span>
-                <span style={{ background: '#333333', borderRadius: 2, color: ACCENT_TEXT, fontSize: 10, fontFamily: UI_FONT, padding: '2px 6px' }}>
+                <span style={{ background: '#333333', borderRadius: 2, color: accentTextColor, fontSize: 10, fontFamily: UI_FONT, padding: '2px 6px' }}>
                     {machine?.psw ?? 0}
                 </span>
+                <AccentColorPicker/>
             </div>
         </div>
+    );
+}
+
+// Matches the classic ISPF/3270 terminal color palette (red, blue, green, yellow, white, pink,
+// turquoise), tuned for enough contrast on this dark UI - e.g. yellow/white use a more muted
+// shade rather than a pure/neon one, since those wash out too easily.
+const ACCENT_PRESETS = ['#E5484D', '#4C9EEB', '#3DD68C', '#E5C53D', '#E6E6E6', '#F074B0', '#3DC7C7'];
+
+function AccentColorPicker() {
+    const { accentColor, setAccentColor } = useThemeStore();
+    const [open, setOpen] = useState(false);
+    const popoverRef = useRef<HTMLDivElement>(null);
+
+    // Close on any click outside the button/popover, rather than requiring an explicit close
+    // action.
+    useEffect(() => {
+        if (!open) return;
+        const onPointerDown = (evt: PointerEvent) => {
+            if (popoverRef.current && !popoverRef.current.contains(evt.target as Node)) {
+                setOpen(false);
+            }
+        };
+        window.addEventListener('pointerdown', onPointerDown);
+        return () => window.removeEventListener('pointerdown', onPointerDown);
+    }, [open]);
+
+    return (
+        <div ref={popoverRef} style={{ position: 'relative' }}>
+            <button
+                onClick={() => setOpen(o => !o)}
+                title="Change accent color"
+                style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    width: 20,
+                    height: 20,
+                    padding: 0,
+                    background: PANEL_BG,
+                    color: 'white',
+                    border: BORDER,
+                    borderRadius: 3,
+                    cursor: 'pointer',
+                }}
+            >
+                <PaintbrushIcon/>
+            </button>
+            {open && (
+                <div
+                    style={{
+                        position: 'absolute',
+                        top: '120%',
+                        right: 0,
+                        zIndex: 30,
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: 8,
+                        padding: 10,
+                        background: PANEL_BG,
+                        border: BORDER,
+                        borderRadius: 4,
+                        boxShadow: '0 4px 12px rgba(0, 0, 0, 0.4)',
+                    }}
+                >
+                    <div style={{ display: 'flex', gap: 6 }}>
+                        {ACCENT_PRESETS.map(color => {
+                            const selected = color.toUpperCase() === accentColor.toUpperCase();
+                            // A plain white selection ring would disappear against a light
+                            // preset (e.g. the white/yellow swatches), so pick whichever of
+                            // black/white actually stands out against this specific color.
+                            const ringColor = getContrastColor(color);
+                            return (
+                                <button
+                                    key={color}
+                                    onClick={() => setAccentColor(color)}
+                                    title={color}
+                                    style={{
+                                        width: 20,
+                                        height: 20,
+                                        padding: 0,
+                                        borderRadius: '50%',
+                                        background: color,
+                                        cursor: 'pointer',
+                                        border: selected ? `2px solid ${ringColor}` : '1px solid #333333',
+                                    }}
+                                />
+                            );
+                        })}
+                    </div>
+                    <input
+                        type="color"
+                        value={accentColor}
+                        onChange={(evt) => setAccentColor(evt.target.value)}
+                        style={{ width: '100%', height: 28, padding: 0, background: 'transparent', border: BORDER, borderRadius: 3, cursor: 'pointer' }}
+                    />
+                </div>
+            )}
+        </div>
+    );
+}
+
+function PaintbrushIcon() {
+    return (
+        <svg width="12" height="12" viewBox="0 0 16 16" fill="none">
+            <path d="M13.1 1.9c.6.6.6 1.5 0 2.1L6.8 10.3 4.7 8.2l6.3-6.3c.6-.6 1.5-.6 2.1 0Z" fill="currentColor"/>
+            <path d="M4.7 8.2 2.3 13.4c-.15.32.18.65.5.5l5.2-2.4-3.3-3.3Z" fill="currentColor"/>
+        </svg>
     );
 }
 
@@ -293,6 +402,7 @@ function TrashIcon() {
 
 function CodePanel() {
     const { machine } = useMachineStore();
+    const { accentColor, accentTextColor } = useThemeStore();
     const [tab, setTab] = useState<'CODE' | 'WTO'>('CODE');
 
     // Tracks how much of `machine.wto` has actually been seen. While the WTO tab is open this
@@ -352,6 +462,7 @@ function CodePanel() {
                                         lineNum={machine.hiStart + i + 1}
                                         text={line}
                                         highlighted={i === currentLineIdx}
+                                        accentColor={accentColor}
                                         rowRef={i === currentLineIdx ? highlightedRowRef : undefined}
                                     />
                                 ))}
@@ -362,8 +473,8 @@ function CodePanel() {
                 }
             </PanelBody>
             <PanelFooter>
-                <span style={{ color: 'white', fontSize: 10, fontFamily: UI_FONT, textTransform: 'uppercase' }}>Next Instruction:</span>
-                <span style={{ background: '#333333', borderRadius: 2, color: ACCENT_TEXT, fontSize: 10, fontFamily: UI_FONT, padding: '2px 6px' }}>
+                <span style={{ color: 'white', fontSize: 10, fontFamily: UI_FONT, textTransform: 'uppercase' }}>Queued Instruction:</span>
+                <span style={{ background: '#333333', borderRadius: 2, color: accentTextColor, fontSize: 10, fontFamily: UI_FONT, padding: '2px 6px' }}>
                     {nextInstr?.codeLine.rawCode?.trim() || 'None'}
                 </span>
             </PanelFooter>
@@ -371,13 +482,17 @@ function CodePanel() {
     );
 }
 
-function CodeLineRow(props: { lineNum: number, text: string, highlighted: boolean, rowRef?: RefObject<HTMLDivElement | null> }) {
+function CodeLineRow(props: { lineNum: number, text: string, highlighted: boolean, accentColor: string, rowRef?: RefObject<HTMLDivElement | null> }) {
+    // The highlighted line's background IS the accent color, so its text needs to pick
+    // whichever of black/white actually contrasts with that specific color - a bright preset
+    // (yellow, white) would make plain white text illegible otherwise.
+    const highlightedTextColor = getContrastColor(props.accentColor);
     return (
-        <div ref={props.rowRef} style={{ display: 'flex', width: '100%', boxSizing: 'border-box', gap: 11, padding: '0 8px', background: props.highlighted ? ACCENT : 'transparent' }}>
-            <div style={{ color: props.highlighted ? 'white' : DIM, fontFamily: MONO, fontSize: 12, lineHeight: '22px', textAlign: 'right', minWidth: 28 }}>
+        <div ref={props.rowRef} style={{ display: 'flex', width: '100%', boxSizing: 'border-box', gap: 11, padding: '0 8px', background: props.highlighted ? props.accentColor : 'transparent' }}>
+            <div style={{ color: props.highlighted ? highlightedTextColor : DIM, fontFamily: MONO, fontSize: 12, lineHeight: '22px', textAlign: 'right', minWidth: 28 }}>
                 {props.lineNum}
             </div>
-            <div style={{ color: 'white', fontFamily: MONO, fontSize: 12, lineHeight: '22px', whiteSpace: 'pre' }}>{props.text}</div>
+            <div style={{ color: props.highlighted ? highlightedTextColor : 'white', fontFamily: MONO, fontSize: 12, lineHeight: '22px', whiteSpace: 'pre' }}>{props.text}</div>
         </div>
     );
 }
@@ -530,6 +645,7 @@ function FieldsPanel() {
 
 function FieldsTable(props: { mode: ByteMode }) {
     const { machine } = useMachineStore();
+    const { accentTextColor } = useThemeStore();
     let mem = new Memory();
     mem.memory = machine.memory.memory;
 
@@ -539,7 +655,7 @@ function FieldsTable(props: { mode: ByteMode }) {
                 {machine.dsectParsed.map((dsect, dsectIdx) => (
                     <Fragment key={dsectIdx}>
                         <tr>
-                            <td colSpan={5} style={{ color: ACCENT_TEXT, fontFamily: UI_FONT, fontSize: 11, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.05em', padding: '4px 8px' }}>
+                            <td colSpan={5} style={{ color: accentTextColor, fontFamily: UI_FONT, fontSize: 11, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.05em', padding: '4px 8px' }}>
                                 {dsect[0]?.Name || `DSECT ${dsectIdx + 1}`}
                             </td>
                         </tr>
@@ -698,6 +814,7 @@ function formatByte(mode: ByteMode, value: number): string {
 }
 
 function ByteModeToggle(props: { mode: ByteMode, onChange: (mode: ByteMode) => void, modes?: readonly ByteMode[] }) {
+    const { accentTextColor } = useThemeStore();
     const modes = props.modes ?? BYTE_MODES;
     return (
         <div style={{ display: 'flex', gap: 2 }}>
@@ -707,7 +824,7 @@ function ByteModeToggle(props: { mode: ByteMode, onChange: (mode: ByteMode) => v
                     onClick={() => props.onChange(m)}
                     style={{
                         background: props.mode === m ? '#333333' : 'transparent',
-                        color: props.mode === m ? ACCENT_TEXT : DIM,
+                        color: props.mode === m ? accentTextColor : DIM,
                         border: BORDER,
                         borderRadius: 2,
                         padding: '2px 6px',
@@ -940,13 +1057,14 @@ function PanelLabel(props: { text: string }) {
 }
 
 function TabButton(props: { label: string, active: boolean, onClick: () => void, dot?: boolean }) {
+    const { accentColor } = useThemeStore();
     return (
         <div
             onClick={props.onClick}
             style={{ display: 'flex', alignItems: 'center', gap: 4, cursor: 'pointer', color: props.active ? 'white' : DIM, fontSize: 12, fontFamily: UI_FONT, textTransform: 'uppercase' }}
         >
             {props.label}
-            {props.dot && <span style={{ width: 6, height: 6, borderRadius: '50%', background: ACCENT }}/>}
+            {props.dot && <span style={{ width: 6, height: 6, borderRadius: '50%', background: accentColor }}/>}
         </div>
     );
 }
