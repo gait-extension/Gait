@@ -58,6 +58,8 @@ export default function RunScreen() {
     // on the loaded DSECT names). A ref, not state - it only needs to be read during a drag, not
     // to trigger re-renders on its own.
     const memoryHeaderMinWidthRef = useRef(0);
+    // null = tutorial closed; otherwise the index of the currently-shown step.
+    const [tourStep, setTourStep] = useState<number | null>(null);
 
     useEffect(() => {
         const onMove = (evt: PointerEvent) => {
@@ -126,7 +128,7 @@ export default function RunScreen() {
             outline: BORDER,
             outlineOffset: '-1px',
         }}>
-            <Toolbar/>
+            <Toolbar onOpenTutorial={() => setTourStep(0)}/>
             <div
                 ref={gridRef}
                 style={{
@@ -139,12 +141,12 @@ export default function RunScreen() {
                 }}
             >
                 <div style={{ width: `${colFrac * 100}%`, minWidth: 0, display: 'flex', flexDirection: 'column', boxSizing: 'border-box' }}>
-                    <div style={{ height: `${rowFracLeft * 100}%`, minHeight: 0, paddingRight: 3, paddingBottom: 3, boxSizing: 'border-box' }}><CodePanel/></div>
-                    <div style={{ height: `${(1 - rowFracLeft) * 100}%`, minHeight: 0, paddingRight: 3, paddingTop: 3, boxSizing: 'border-box' }}><FieldsPanel/></div>
+                    <div data-tour="code" style={{ height: `${rowFracLeft * 100}%`, minHeight: 0, paddingRight: 3, paddingBottom: 3, boxSizing: 'border-box' }}><CodePanel/></div>
+                    <div data-tour="fields" style={{ height: `${(1 - rowFracLeft) * 100}%`, minHeight: 0, paddingRight: 3, paddingTop: 3, boxSizing: 'border-box' }}><FieldsPanel/></div>
                 </div>
                 <div style={{ width: `${(1 - colFrac) * 100}%`, minWidth: 0, display: 'flex', flexDirection: 'column', boxSizing: 'border-box' }}>
-                    <div style={{ height: `${rowFracRight * 100}%`, minHeight: 0, paddingLeft: 3, paddingBottom: 3, boxSizing: 'border-box' }}><RegistersPanel/></div>
-                    <div style={{ height: `${(1 - rowFracRight) * 100}%`, minHeight: 0, paddingLeft: 3, paddingTop: 3, boxSizing: 'border-box' }}>
+                    <div data-tour="registers" style={{ height: `${rowFracRight * 100}%`, minHeight: 0, paddingLeft: 3, paddingBottom: 3, boxSizing: 'border-box' }}><RegistersPanel/></div>
+                    <div data-tour="memory" style={{ height: `${(1 - rowFracRight) * 100}%`, minHeight: 0, paddingLeft: 3, paddingTop: 3, boxSizing: 'border-box' }}>
                         <MemoryPanel onHeaderMinWidthChange={(w) => { memoryHeaderMinWidthRef.current = w; }}/>
                     </div>
                 </div>
@@ -154,6 +156,14 @@ export default function RunScreen() {
                 <ResizeDivider orientation="row" frac={rowFracRight} spanStart={colFrac} spanEnd={1} active={activeDrag === 'rowRight' || activeDrag === 'both'} forceVisible={centerHovered} onPointerDown={startDrag('rowRight')}/>
                 {rowsAligned && <CenterHandle colFrac={colFrac} rowFrac={rowFracLeft} onPointerDown={startDrag('both')} onHoverChange={setCenterHovered}/>}
             </div>
+            {tourStep !== null && (
+                <TutorialOverlay
+                    stepIndex={tourStep}
+                    onNext={() => setTourStep(s => Math.min((s ?? 0) + 1, TOUR_STEPS.length - 1))}
+                    onPrev={() => setTourStep(s => Math.max((s ?? 0) - 1, 0))}
+                    onClose={() => setTourStep(null)}
+                />
+            )}
         </div>
     );
 }
@@ -207,7 +217,7 @@ function CenterHandle(props: { colFrac: number, rowFrac: number, onPointerDown: 
     );
 }
 
-function Toolbar() {
+function Toolbar(props: { onOpenTutorial: () => void }) {
     const { running, runInterpreter, stopInterpreter, runInterpreterSBS, clearFunc, machine } = useMachineStore();
     const { accentTextColor } = useThemeStore();
     const toggleRun = () => running ? stopInterpreter() : runInterpreter();
@@ -222,15 +232,18 @@ function Toolbar() {
             borderBottom: '2px solid #333333',
             flexShrink: 0,
         }}>
-            <div style={{ display: 'flex', gap: 6 }}>
+            <div data-tour="controls" style={{ display: 'flex', gap: 6 }}>
                 <ToolbarButton label={running ? 'Stop' : 'Run'} icon={<PlayIcon/>} onClick={toggleRun}/>
                 <ToolbarButton label="Step" icon={<StepIcon/>} onClick={runInterpreterSBS} disabled={running}/>
                 <ToolbarButton label="Clear" icon={<TrashIcon/>} onClick={clearFunc} color="#CC3E44"/>
+                <ToolbarButton label="" icon={<QuestionMarkIcon/>} onClick={props.onOpenTutorial} title="Show tutorial"/>
             </div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                <span style={{ color: 'white', fontSize: 10, fontFamily: UI_FONT, textTransform: 'uppercase' }}>PSW:</span>
-                <span style={{ background: '#333333', borderRadius: 2, color: accentTextColor, fontSize: 10, fontFamily: UI_FONT, padding: '2px 6px' }}>
-                    {machine?.psw ?? 0}
+                <span data-tour="psw" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                    <span style={{ color: 'white', fontSize: 10, fontFamily: UI_FONT, textTransform: 'uppercase' }}>PSW:</span>
+                    <span style={{ background: '#333333', borderRadius: 2, color: accentTextColor, fontSize: 10, fontFamily: UI_FONT, padding: '2px 6px' }}>
+                        {machine?.psw ?? 0}
+                    </span>
                 </span>
                 <AccentColorPicker/>
             </div>
@@ -262,7 +275,7 @@ function AccentColorPicker() {
     }, [open]);
 
     return (
-        <div ref={popoverRef} style={{ position: 'relative' }}>
+        <div ref={popoverRef} data-tour="theme" style={{ position: 'relative' }}>
             <button
                 onClick={() => setOpen(o => !o)}
                 title="Change accent color"
@@ -336,6 +349,15 @@ function AccentColorPicker() {
     );
 }
 
+function QuestionMarkIcon() {
+    return (
+        <svg width="11" height="11" viewBox="0 0 16 16" fill="none">
+            <path d="M5.3 5.6C5.3 4 6.5 3 8 3s2.7 1 2.7 2.3c0 1.1-.6 1.7-1.5 2.3-.8.5-1.2.9-1.2 1.8" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round"/>
+            <circle cx="8" cy="12.6" r="0.9" fill="currentColor"/>
+        </svg>
+    );
+}
+
 function PaintbrushIcon() {
     return (
         <svg width="12" height="12" viewBox="0 0 16 16" fill="none">
@@ -345,15 +367,16 @@ function PaintbrushIcon() {
     );
 }
 
-function ToolbarButton(props: { label: string, icon: ReactNode, onClick: () => void, disabled?: boolean, color?: string }) {
+function ToolbarButton(props: { label: string, icon: ReactNode, onClick: () => void, disabled?: boolean, color?: string, title?: string }) {
     return (
         <button
             onClick={props.onClick}
             disabled={props.disabled}
+            title={props.title}
             style={{
                 display: 'flex',
                 alignItems: 'center',
-                gap: 6,
+                gap: props.label ? 6 : 0,
                 background: PANEL_BG,
                 color: props.color ?? 'white',
                 border: BORDER,
@@ -1075,4 +1098,129 @@ function TableHeaderCell(props: { text: string }) {
 
 function EmptyState(props: { text: string }) {
     return <div style={{ color: DIM, fontFamily: UI_FONT, fontSize: 12 }}>{props.text}</div>;
+}
+
+// A "target" names a `data-tour="..."` attribute placed on the element the step should spotlight;
+// omitting it (the last step) just shows a plain centered callout with no cutout.
+interface TourStep { target?: string, title: string, body: string }
+
+const TOUR_STEPS: TourStep[] = [
+    { target: 'controls', title: 'Run Controls', body: 'Run executes the loaded program continuously; clicking it again stops it mid-run. Step executes a single instruction at a time. Clear resets the registers, memory, and loaded code back to empty.' },
+    { target: 'psw', title: 'Program Status Word', body: 'The index of the next instruction that will execute within the loaded code. Watch it advance as you Step or Run.' },
+    { target: 'code', title: 'Code / WTO', body: 'The Code tab shows the loaded assembly, auto-scrolling to and highlighting the instruction the PSW points at. Switch to the WTO tab to see program output - a small dot appears on the tab when there’s new output you haven’t looked at yet.' },
+    { target: 'registers', title: 'Registers', body: 'The current value of every general-purpose register. Click a value to edit it directly, and use the HEX / DEC / BIN / CHR buttons to change how values are displayed.' },
+    { target: 'fields', title: 'Fields', body: 'Every field from each loaded DSECT, grouped by DSECT name, with its type, byte length, offset, and current value - values are editable here too. Switch to the JSON tab to see the raw parsed structure instead.' },
+    { target: 'memory', title: 'Memory', body: 'The raw bytes backing the selected DSECT. Use the dropdown to switch which DSECT you’re viewing, edit any byte directly, and use the HEX / DEC / BIN / CHR buttons to change the display mode. Thicker dividers mark halfword and fullword boundaries.' },
+    { title: 'Resizing Panels', body: 'Drag the thin divider between any two panels to resize them. Drag the spot where the vertical and horizontal dividers cross to resize all four panels together.' },
+    { target: 'theme', title: 'Accent Color', body: 'Click the paintbrush to pick a different accent color for the UI - choose one of the presets, or use the color wheel for something custom.' },
+];
+
+const TOUR_CALLOUT_WIDTH = 280;
+
+function calloutPosition(rect: DOMRect | null): { left: number, top: number } {
+    if (!rect) {
+        return {
+            left: Math.max(8, (window.innerWidth - TOUR_CALLOUT_WIDTH) / 2),
+            top: Math.max(8, (window.innerHeight - 140) / 2),
+        };
+    }
+    const spaceBelow = window.innerHeight - rect.bottom;
+    const top = spaceBelow > 170 ? rect.bottom + 12 : Math.max(8, rect.top - 170);
+    const left = Math.min(Math.max(8, rect.left), window.innerWidth - TOUR_CALLOUT_WIDTH - 8);
+    return { left, top };
+}
+
+function TutorialOverlay(props: { stepIndex: number, onNext: () => void, onPrev: () => void, onClose: () => void }) {
+    const { accentColor, accentTextColor } = useThemeStore();
+    const [rect, setRect] = useState<DOMRect | null>(null);
+    const step = TOUR_STEPS[props.stepIndex];
+
+    // Re-measures on a short interval (not just on window resize) so the spotlight tracks the
+    // target even when a divider drag reflows the layout - that doesn't fire a resize event since
+    // the viewport itself hasn't changed size.
+    useEffect(() => {
+        const measure = () => {
+            if (!step.target) { setRect(null); return; }
+            const el = document.querySelector(`[data-tour="${step.target}"]`);
+            setRect(el ? el.getBoundingClientRect() : null);
+        };
+        measure();
+        window.addEventListener('resize', measure);
+        const id = window.setInterval(measure, 200);
+        return () => { window.removeEventListener('resize', measure); window.clearInterval(id); };
+    }, [step.target]);
+
+    const pos = calloutPosition(rect);
+    const isLast = props.stepIndex === TOUR_STEPS.length - 1;
+
+    return (
+        <div style={{ position: 'fixed', inset: 0, zIndex: 1000 }}>
+            {rect ? (
+                <div style={{
+                    position: 'fixed',
+                    left: rect.left - 6,
+                    top: rect.top - 6,
+                    width: rect.width + 12,
+                    height: rect.height + 12,
+                    borderRadius: 6,
+                    border: `2px solid ${accentColor}`,
+                    // The huge spread on this box-shadow is what dims everything outside the
+                    // highlighted rectangle, without needing an SVG mask or a separate backdrop
+                    // element with a cutout - the box itself stays fully transparent.
+                    boxShadow: '0 0 0 9999px rgba(0, 0, 0, 0.65)',
+                    pointerEvents: 'none',
+                    zIndex: 1001,
+                }}/>
+            ) : (
+                <div style={{ position: 'fixed', inset: 0, background: 'rgba(0, 0, 0, 0.65)', zIndex: 1000 }}/>
+            )}
+
+            <div style={{
+                position: 'fixed',
+                left: pos.left,
+                top: pos.top,
+                width: TOUR_CALLOUT_WIDTH,
+                zIndex: 1002,
+                background: PANEL_BG,
+                border: `1px solid ${accentColor}`,
+                borderRadius: 6,
+                padding: 14,
+                boxSizing: 'border-box',
+                boxShadow: '0 8px 24px rgba(0, 0, 0, 0.5)',
+                fontFamily: UI_FONT,
+            }}>
+                <div style={{ color: accentTextColor, fontSize: 13, fontWeight: 700, marginBottom: 6 }}>{step.title}</div>
+                <div style={{ color: TEXT, fontSize: 12, lineHeight: 1.5, marginBottom: 12 }}>{step.body}</div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <span style={{ color: DIM, fontSize: 11 }}>{props.stepIndex + 1} / {TOUR_STEPS.length}</span>
+                    <div style={{ display: 'flex', gap: 6 }}>
+                        <TourButton label="Skip" onClick={props.onClose}/>
+                        {props.stepIndex > 0 && <TourButton label="Back" onClick={props.onPrev}/>}
+                        <TourButton label={isLast ? 'Done' : 'Next'} onClick={isLast ? props.onClose : props.onNext} accent/>
+                    </div>
+                </div>
+            </div>
+        </div>
+    );
+}
+
+function TourButton(props: { label: string, onClick: () => void, accent?: boolean }) {
+    const { accentColor, accentTextColor } = useThemeStore();
+    return (
+        <button
+            onClick={props.onClick}
+            style={{
+                background: props.accent ? accentColor : 'transparent',
+                color: props.accent ? accentTextColor : TEXT,
+                border: props.accent ? `1px solid ${accentColor}` : BORDER,
+                borderRadius: 4,
+                padding: '4px 10px',
+                fontSize: 12,
+                fontFamily: UI_FONT,
+                cursor: 'pointer',
+            }}
+        >
+            {props.label}
+        </button>
+    );
 }
