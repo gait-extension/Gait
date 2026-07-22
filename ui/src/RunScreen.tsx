@@ -54,6 +54,11 @@ export default function RunScreen() {
     const rowsAligned = Math.abs(rowFracLeft - rowFracRight) < ALIGNED_EPSILON;
     // Hovering the (invisible) center handle should light up all three boundaries it controls.
     const [centerHovered, setCenterHovered] = useState(false);
+    // The actual measured width Memory's header needs to fit its "Memory" label, DSECT dropdown,
+    // and mode toggle on one line, unwrapped (reported by MemoryPanel itself, since it depends
+    // on the loaded DSECT names). A ref, not state - it only needs to be read during a drag, not
+    // to trigger re-renders on its own.
+    const memoryHeaderMinWidthRef = useRef(0);
 
     useEffect(() => {
         const onMove = (evt: PointerEvent) => {
@@ -62,7 +67,20 @@ export default function RunScreen() {
             const mode = dragMode.current;
 
             if (mode === 'col' || mode === 'both') {
-                setColFrac(clampFrac((evt.clientX - rect.left) / rect.width));
+                const rawFrac = (evt.clientX - rect.left) / rect.width;
+                // Keep the right column from shrinking Registers/Memory past their own smallest
+                // step (REGISTER_CELL_MIN_WIDTH / MEMORY_ROW_MIN_WIDTH[2], the narrowest each
+                // supports before needing a scrollbar) - both declared further down in this
+                // file, fine to reference here since this only runs after the module has fully
+                // loaded - or past the point Memory's own header would wrap (its actual
+                // measured width, not a guess). The left column (Code/Fields) has no equivalent
+                // floor: Code/WTO is fine to scroll on long lines, and Fields' natural minimum
+                // isn't something we can pin down exactly (no fixed column widths, so it depends
+                // on actual field name lengths) - not worth constraining against a rough guess.
+                const rightMin = Math.max(REGISTER_CELL_MIN_WIDTH, MEMORY_ROW_MIN_WIDTH[2], memoryHeaderMinWidthRef.current);
+                const maxFrac = Math.min(MAX_FRAC, 1 - rightMin / rect.width);
+                const frac = MIN_FRAC <= maxFrac ? Math.min(maxFrac, Math.max(MIN_FRAC, rawFrac)) : clampFrac(rawFrac);
+                setColFrac(frac);
             }
             if (mode === 'rowLeft') {
                 let frac = clampFrac((evt.clientY - rect.top) / rect.height);
@@ -127,7 +145,9 @@ export default function RunScreen() {
                 </div>
                 <div style={{ width: `${(1 - colFrac) * 100}%`, minWidth: 0, display: 'flex', flexDirection: 'column', boxSizing: 'border-box' }}>
                     <div style={{ height: `${rowFracRight * 100}%`, minHeight: 0, paddingLeft: 3, paddingBottom: 3, boxSizing: 'border-box' }}><RegistersPanel/></div>
-                    <div style={{ height: `${(1 - rowFracRight) * 100}%`, minHeight: 0, paddingLeft: 3, paddingTop: 3, boxSizing: 'border-box' }}><MemoryPanel/></div>
+                    <div style={{ height: `${(1 - rowFracRight) * 100}%`, minHeight: 0, paddingLeft: 3, paddingTop: 3, boxSizing: 'border-box' }}>
+                        <MemoryPanel onHeaderMinWidthChange={(w) => { memoryHeaderMinWidthRef.current = w; }}/>
+                    </div>
                 </div>
 
                 <ResizeDivider orientation="col" frac={colFrac} active={activeDrag === 'col' || activeDrag === 'both'} forceVisible={centerHovered} onPointerDown={startDrag('col')}/>
@@ -708,7 +728,7 @@ const MEMORY_ADDRESS_COL_WIDTH = 70;
 const MEMORY_ROW_STEPS = [32, 16, 8, 4, 2] as const;
 const MEMORY_ROW_MIN_WIDTH: Record<number, number> = { 2: 115, 4: 165, 8: 255, 16: 440, 32: 810 };
 
-function MemoryPanel() {
+function MemoryPanel(props: { onHeaderMinWidthChange?: (width: number) => void }) {
     const { machine } = useMachineStore();
     const memory = machine.memory.memory;
     const addresses = Object.keys(memory);
@@ -750,27 +770,55 @@ function MemoryPanel() {
         rows[rowIdx].push(toDisplay[i]);
     }
 
+    // Only the "Memory" label + DSECT dropdown should be prevented from ever wrapping - the
+    // mode toggle buttons are fine dropping to their own line when space is tight.
+    const dsectGroup = (
+        <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+            <PanelLabel text="Memory"/>
+            {addresses.length > 0 && (
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                    <span style={{ color: DIM, fontSize: 11, fontFamily: UI_FONT, textTransform: 'uppercase' }}>DSECT:</span>
+                    <select
+                        value={activePage}
+                        onChange={(evt) => setPage(evt.target.value)}
+                        style={{ background: PANEL_BG, color: 'white', border: BORDER, fontSize: 11, fontFamily: MONO }}
+                    >
+                        {addresses.map(addr => {
+                            const name = dsectNameByAddress.get(parseInt(addr, 10));
+                            return <option key={addr} value={addr}>{name || `0x${parseInt(addr).toString(16).toUpperCase()}`}</option>;
+                        })}
+                    </select>
+                </div>
+            )}
+        </div>
+    );
+
+    // Measures how wide just the DSECT group needs to be to fit on one line, unwrapped, so the
+    // parent (RunScreen) can stop the column divider from ever dragging the panel narrower than
+    // that - an actual measurement of the real rendered content (DSECT name/count) rather than a
+    // guessed constant, since it varies with what's loaded. The mode toggle is deliberately left
+    // out of this measurement since it's fine for it to wrap to its own line.
+    const measureRef = useRef<HTMLDivElement>(null);
+    // Only the DSECT names/count actually affect this group's width - re-measuring (which forces
+    // a synchronous layout reflow) on every render would add needless overhead during a fast Run
+    // loop, where machine.memory updates every step.
+    const dsectKey = addresses.map(a => dsectNameByAddress.get(parseInt(a, 10)) ?? a).join('|');
+    useEffect(() => {
+        const el = measureRef.current;
+        if (!el || !props.onHeaderMinWidthChange) return;
+        props.onHeaderMinWidthChange(el.getBoundingClientRect().width);
+    }, [dsectKey]);
+
     return (
         <PanelFrame>
+            <div
+                ref={measureRef}
+                style={{ position: 'fixed', top: -9999, left: -9999, visibility: 'hidden', pointerEvents: 'none', display: 'flex', alignItems: 'center', whiteSpace: 'nowrap', width: 'max-content', padding: '6px 8px' }}
+            >
+                {dsectGroup}
+            </div>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', rowGap: 6, padding: '6px 8px', background: PANEL_BG, borderBottom: BORDER, flexShrink: 0 }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
-                    <PanelLabel text="Memory"/>
-                    {addresses.length > 0 && (
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                            <span style={{ color: DIM, fontSize: 11, fontFamily: UI_FONT, textTransform: 'uppercase' }}>DSECT:</span>
-                            <select
-                                value={activePage}
-                                onChange={(evt) => setPage(evt.target.value)}
-                                style={{ background: PANEL_BG, color: 'white', border: BORDER, fontSize: 11, fontFamily: MONO }}
-                            >
-                                {addresses.map(addr => {
-                                    const name = dsectNameByAddress.get(parseInt(addr, 10));
-                                    return <option key={addr} value={addr}>{name || `0x${parseInt(addr).toString(16).toUpperCase()}`}</option>;
-                                })}
-                            </select>
-                        </div>
-                    )}
-                </div>
+                {dsectGroup}
                 <ByteModeToggle mode={mode} onChange={setMode}/>
             </div>
             <PanelBody>
@@ -782,7 +830,7 @@ function MemoryPanel() {
                                 <tbody>
                                     <tr>
                                         <th style={{ width: MEMORY_ADDRESS_COL_WIDTH, textAlign: 'left', color: 'white', fontFamily: UI_FONT, fontSize: 12, fontWeight: 700, padding: '4px 8px', background: TABLE_HEADER_BG, border: BORDER }}>Address</th>
-                                        <th colSpan={bytesPerRow} style={{ textAlign: 'left', color: 'white', fontFamily: UI_FONT, fontSize: 12, fontWeight: 700, padding: '4px 8px', background: TABLE_HEADER_BG, border: BORDER }}>Content</th>
+                                        <th colSpan={bytesPerRow} style={{ textAlign: 'left', color: 'white', fontFamily: UI_FONT, fontSize: 12, fontWeight: 700, padding: '4px 8px', background: TABLE_HEADER_BG, border: BORDER, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>Content</th>
                                     </tr>
                                     {rows.map((row, i) => {
                                         const addr = parseInt(activePage, 10) + bytesPerRow * i;
