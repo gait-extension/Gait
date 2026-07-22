@@ -6,39 +6,7 @@ import { csectParser } from './CsectParser';
 import { execute } from './execute';
 import { DCinterface } from "./ParserInterfaces";
 import { off } from 'process';
-
-function blankMachine(): IMachineState {
-    return {
-        registers: {
-            R0: 0n,
-            R1: 0n,
-            R2: 0n,
-            R3: 0n,
-            R4: 0n,
-            R5: 0n,
-            R6: 0n,
-            R7: 0n,
-            R8: 0n,
-            R9: 0n,
-            R10: 0n,
-            R11: 0n,
-            R12: 0n,
-            R13: 0n,
-            R14: 0n,
-            R15: 0n,
-        },
-        psw: 0,
-        pswStored: 0,
-        wto: '',
-        rawCode: '',
-        conditionCode: 0,
-        memory: new Memory(),
-        parsedCode: [],
-        dsectParsed: [],
-        DClist: [],
-        LogoUri: "",
-    };
-}
+import { editorHighlight } from './execute';
 
 export default class AsmViewProvider implements vscode.WebviewViewProvider {
 
@@ -47,14 +15,42 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
     private _view?: vscode.WebviewView;
     machineState: IMachineState;
     private running: boolean;
-    private startLine: number;
-    private endLine: number;
+
+
 
     constructor(private readonly _extensionUri: vscode.Uri) { 
         this.running = false;
-        this.startLine = 0;
-        this.endLine = 0;
-        this.machineState = blankMachine();
+        this.machineState = {
+            registers: {
+                R0: 0n,
+                R1: 0n,
+                R2: 0n,
+                R3: 0n,
+                R4: 0n,
+                R5: 0n,
+                R6: 0n,
+                R7: 0n,
+                R8: 0n,
+                R9: 0n,
+                R10: 0n,
+                R11: 0n,
+                R12: 0n,
+                R13: 0n,
+                R14: 0n,
+                R15: 0n,
+            },
+            psw: 0,
+            pswStored: 0,
+            wto: '',
+            rawCode: '',
+            conditionCode: 0,
+            memory: new Memory(),
+            parsedCode: [],
+            dsectParsed: [],
+            DClist: [],
+            LogoUri: "",
+            hiStart: 0,
+        };
     }
 
     public resolveWebviewView(
@@ -65,7 +61,7 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
         this._view = webviewView;
 
         //load in logo image
-        const logoPath = vscode.Uri.joinPath(this._extensionUri, 'media', '../ui/src/graphics/FORGE-Logo.svg');
+        const logoPath = vscode.Uri.joinPath(this._extensionUri, 'media', '../graphics/FORGE-Logo.svg');
         const imageUri = this._view?.webview.asWebviewUri(logoPath);
 
         this.machineState.LogoUri = imageUri.toString();
@@ -122,12 +118,10 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
     //interpret function that pulls highlighted code and moves it to view/processing
     public interpret_code() {
         this.interpret_dsect();
-        let [codePlaintext, start, end] = highlighted_section();
+        let [codePlaintext, startLine] = highlighted_section();
         let preCodePlaintext = get_up_to_highlighted_code();
         this.machineState.rawCode = codePlaintext;
-        this.startLine = start;
-        this.endLine = end;
-
+        this.machineState.hiStart = +startLine;
         try{
             csectParser(preCodePlaintext.split("\n"), codePlaintext.split("\n"), this.machineState, start);
         } catch (e) {
@@ -241,6 +235,7 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
     });
 
     public updateUI() {
+        //update react frontend
         let state = serializeMachine(this.machineState);
         this._view?.show?.(true);
         this._view?.webview.postMessage({ type: 'vm-run-update', machineState: state});
@@ -417,8 +412,13 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
             this.machineState.dsectParsed[i][0].offset = this.machineState.memory.allocateMemory(offsetCounter);
             i++;
         }
+        
 
-        this.updateUI();
+        if (this._view) {
+            this._view.show?.(true); // `show` is not implemented in 1.49 but is for 1.50 insiders
+            this.updateUI();
+        }
+        
     }
 
     private async _getHtmlForWebview(webview: vscode.Webview) {
@@ -459,14 +459,13 @@ function get_up_to_highlighted_code(){
 //gets section of code that user highlights and returns it as string
 function highlighted_section(): [string, number, number] {
     const editor = vscode.window.activeTextEditor;
-    if (!editor) return ['', 0, 0];
+    if (!editor) return ['',''];
     
     const selection = editor.selection;
     if (selection && !selection.isEmpty) {
         const selectionRange = new vscode.Range(selection.start.line, 0, selection.end.line, 72);
         const highlighted = editor.document.getText(selectionRange);
-        return [highlighted, selection.start.line, selection.end.line];
+        return [highlighted, String(selection.start.line)];
     }
-
-    return ['', 0, 0];
+    return ['',''];
 }

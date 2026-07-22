@@ -67,6 +67,7 @@ interface IMachineState {
     nextIsJump?: boolean;   // if the next instruction is a jump
     willJump?: boolean;     // if the next instruction will jump
     LogoUri: string;
+    hiStart: number;
 };
 
 export default IMachineState;

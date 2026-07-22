@@ -1,8 +1,10 @@
 {
-  "name": "hlasmtest",
-  "displayName": "HLASMtest",
-  "description": "tester for HLASM code as a Vscode extension",
-  "version": "0.0.1",
+  "name": "forge",
+  "displayName": "Forge Pre-Release",
+  "description": "Early Test Release of Forge Assembly Interpreter for VSCode",
+  "publisher": "21CS",
+  "icon": "./graphics/forge-icon.png",
+  "version": "1.1.1",
   "engines": {
     "vscode": "^1.96.0"
   },
@@ -15,7 +17,7 @@
     "views": {
       "hlasmview": [
         {
-          "icon": "images/views/history.svg",
+          "icon": "./graphics/FORGE-Icon.svg",
           "type": "webview",
           "id": "hlasmview",
           "name": "Calico Colors"
@@ -26,8 +28,8 @@
       "panel": [
         {
           "id": "hlasmview",
-          "title": "HLASM Interpreter",
-          "icon": "images/views/history.svg"
+          "title": "Forge HLASM Interpreter",
+          "icon": "./graphics/FORGE-Icon.svg"
         }
       ]
     },

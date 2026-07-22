@@ -56,7 +56,7 @@ function WelcomeScreen() {
 
             <p>Highlight a section of code and select 'Load Assembly Code''</p>
 
-            <p style={{display:'flex', justifyContent:'right', margin:0, marginTop:50}}> Pre-Release Version: 0.1.3</p>
+            <p style={{display:'flex', justifyContent:'right', margin:0, marginTop:50}}> Pre-Release Version: 1.1.1</p>
             <p style={{display:'flex', justifyContent:'right', margin:0}}> 21CS Proprietary Software</p>
             <img style={{height: '100px', float: 'right', marginLeft: 5,marginTop:10}} src='https://cdn.nwe.io/files/x/9a/36/18c0753905389955eeef81d868eb.png' alt="Description" />
         </div>
@@ -73,14 +73,14 @@ function RunScreen() {
             <div style={{position:'absolute', height: '100px', width:'98%', pointerEvents: 'none'}}>
 
                 <div className='logos' style={{float: 'right', margin:0}}>
-                    <p style={{display:'flex', justifyContent:'right', margin:0}}> Pre-Release Version: 0.1.3</p>
+                    <p style={{display:'flex', justifyContent:'right', margin:0}}> Pre-Release Version: 1.1.1</p>
                     <p style={{display:'flex', justifyContent:'right', margin:0}}> 21CS Proprietary Software</p>
                     <img style={{height: '100px', float: 'right', marginTop:10}} src='https://cdn.nwe.io/files/x/9a/36/18c0753905389955eeef81d868eb.png' alt="21cs Logo" />
                 </div>
 
-                <div className='forgelogos' style={{height:'130px', float: 'right', clear:'none', margin:0, paddingRight:50}}>
-                    <img style={{height: '100px', float: 'right', marginTop:20}} src={LogoURI} alt="Forge Logo" />
-                </div>
+                {/* <div className='forgelogos' style={{height:'100px', float: 'right', clear:'none', margin:0, paddingRight:60}}>
+                    <img style={{height: '80px', float: 'right', marginTop:60}} src={LogoURI} alt="Forge Logo" />
+                </div> */}
 
             </div>
             <CodeSection/>
@@ -122,11 +122,22 @@ function MemorySection() {
     const formatRawCodeWithArrow = (raw: string) => {
         if (!raw) return '';
         const lines = raw.split('\n');
-        let nextInstr = nextInstruction(machine);
-        if (nextInstr) {
-            lines[nextInstr.codeLine.relativeLine] = '-> ' + lines[nextInstr.codeLine.relativeLine];
-        }
-  
+        if (psw < machine.parsedCode.length) {
+            let temp_psw = psw;
+            
+            while(machine.parsedCode[temp_psw].spec.format.formatName === 'Dummy') {
+                if (++temp_psw >= machine.parsedCode.length) return '';
+            }
+            
+            // if(temp_psw !== 0)
+            //     lines[machine.parsedCode[temp_psw-1].codeLine.lineNum] = '-> ' +  lines[machine.parsedCode[temp_psw-1].codeLine.lineNum]
+            // else
+
+            //Add arrow to next instruction in code section
+            lines[machine.parsedCode[temp_psw].codeLine.lineNum] = '-> ' +  lines[machine.parsedCode[temp_psw].codeLine.lineNum]
+            
+            
+            
         return lines.join('\n');
     }
 
