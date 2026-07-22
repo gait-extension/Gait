@@ -1,0 +1,1236 @@
+import { ChangeEvent, Fragment, PointerEvent as ReactPointerEvent, ReactNode, RefObject, useEffect, useRef, useState } from 'react';
+import useMachineStore from './MachineStore';
+import useBreakpointStore from './BreakpointStore';
+import useThemeStore, { getContrastColor } from './ThemeStore';
+import { RegisterName, getCurrentLineIdx } from '../../src/IMachineState';
+import { DSinterface } from '../../src/ParserInterfaces';
+import Memory from '../../src/Memory';
+
+const PANEL_BG = '#1E1E1E';
+const TABLE_HEADER_BG = '#252526';
+const BORDER = '1px solid #333333';
+const DIM = '#606060';
+const TEXT = '#CCCCCC';
+const MONO = "'Roboto Mono', Consolas, monospace";
+const UI_FONT = "'Inter', sans-serif";
+
+// How far the column/row split can be dragged toward either edge, as a fraction of the
+// grid's own size - keeps every pane from ever being resized down to nothing.
+const MIN_FRAC = 0.12;
+const MAX_FRAC = 0.88;
+const clampFrac = (v: number) => Math.min(MAX_FRAC, Math.max(MIN_FRAC, v));
+
+// 'col' drags the single shared column boundary. 'rowLeft'/'rowRight' each drag only their own
+// column's row boundary independently. 'both' (only reachable when the two row boundaries are
+// aligned) drags the column boundary and both row boundaries together.
+type DragMode = 'col' | 'rowLeft' | 'rowRight' | 'both';
+const ALIGNED_EPSILON = 0.002;
+// While dragging one row boundary within this fraction of the other's position, snap to match
+// it exactly - makes it easy to land the two back in alignment (which is what unlocks the
+// center handle) instead of having to nudge the pointer pixel-by-pixel.
+const SNAP_THRESHOLD = 0.02;
+
+export default function RunScreen() {
+    const gridRef = useRef<HTMLDivElement>(null);
+    const dragMode = useRef<DragMode | null>(null);
+    // Mirrors dragMode.current into state purely so the handles can render themselves visible
+    // while actively being dragged (the ref alone doesn't trigger a re-render).
+    const [activeDrag, setActiveDrag] = useState<DragMode | null>(null);
+    // Fraction of the grid's width given to the left column (Code/JSON) - shared by both rows,
+    // so the vertical boundary is always one continuous bar with no gap between rows.
+    const [colFrac, setColFrac] = useState(1 / 2.55);
+    // Each column gets its own independent row split.
+    const [rowFracLeft, setRowFracLeft] = useState(0.5);
+    const [rowFracRight, setRowFracRight] = useState(0.5);
+    // Refs mirroring the two row fractions so the pointermove handler below (registered once,
+    // via an empty-deps effect) can always read the OTHER row's latest value for snapping,
+    // instead of whatever was captured in its closure at mount time.
+    const rowFracLeftRef = useRef(rowFracLeft);
+    const rowFracRightRef = useRef(rowFracRight);
+    useEffect(() => { rowFracLeftRef.current = rowFracLeft; }, [rowFracLeft]);
+    useEffect(() => { rowFracRightRef.current = rowFracRight; }, [rowFracRight]);
+    // The center handle only exists to drag both row boundaries (and the column boundary) at
+    // once, which only makes sense while they're already lined up into one continuous bar.
+    const rowsAligned = Math.abs(rowFracLeft - rowFracRight) < ALIGNED_EPSILON;
+    // Hovering the (invisible) center handle should light up all three boundaries it controls.
+    const [centerHovered, setCenterHovered] = useState(false);
+    // The actual measured width Memory's header needs to fit its "Memory" label, DSECT dropdown,
+    // and mode toggle on one line, unwrapped (reported by MemoryPanel itself, since it depends
+    // on the loaded DSECT names). A ref, not state - it only needs to be read during a drag, not
+    // to trigger re-renders on its own.
+    const memoryHeaderMinWidthRef = useRef(0);
+    // null = tutorial closed; otherwise the index of the currently-shown step.
+    const [tourStep, setTourStep] = useState<number | null>(null);
+
+    useEffect(() => {
+        const onMove = (evt: PointerEvent) => {
+            if (!dragMode.current || !gridRef.current) return;
+            const rect = gridRef.current.getBoundingClientRect();
+            const mode = dragMode.current;
+
+            if (mode === 'col' || mode === 'both') {
+                const rawFrac = (evt.clientX - rect.left) / rect.width;
+                // Keep the right column from shrinking Registers/Memory past their own smallest
+                // step (REGISTER_CELL_MIN_WIDTH / MEMORY_ROW_MIN_WIDTH[2], the narrowest each
+                // supports before needing a scrollbar) - both declared further down in this
+                // file, fine to reference here since this only runs after the module has fully
+                // loaded - or past the point Memory's own header would wrap (its actual
+                // measured width, not a guess). The left column (Code/Fields) has no equivalent
+                // floor: Code/WTO is fine to scroll on long lines, and Fields' natural minimum
+                // isn't something we can pin down exactly (no fixed column widths, so it depends
+                // on actual field name lengths) - not worth constraining against a rough guess.
+                const rightMin = Math.max(REGISTER_CELL_MIN_WIDTH, MEMORY_ROW_MIN_WIDTH[2], memoryHeaderMinWidthRef.current);
+                const maxFrac = Math.min(MAX_FRAC, 1 - rightMin / rect.width);
+                const frac = MIN_FRAC <= maxFrac ? Math.min(maxFrac, Math.max(MIN_FRAC, rawFrac)) : clampFrac(rawFrac);
+                setColFrac(frac);
+            }
+            if (mode === 'rowLeft') {
+                let frac = clampFrac((evt.clientY - rect.top) / rect.height);
+                if (Math.abs(frac - rowFracRightRef.current) < SNAP_THRESHOLD) frac = rowFracRightRef.current;
+                setRowFracLeft(frac);
+            } else if (mode === 'rowRight') {
+                let frac = clampFrac((evt.clientY - rect.top) / rect.height);
+                if (Math.abs(frac - rowFracLeftRef.current) < SNAP_THRESHOLD) frac = rowFracLeftRef.current;
+                setRowFracRight(frac);
+            } else if (mode === 'both') {
+                const frac = clampFrac((evt.clientY - rect.top) / rect.height);
+                setRowFracLeft(frac);
+                setRowFracRight(frac);
+            }
+        };
+        const onUp = () => {
+            dragMode.current = null;
+            setActiveDrag(null);
+        };
+
+        window.addEventListener('pointermove', onMove);
+        window.addEventListener('pointerup', onUp);
+        return () => {
+            window.removeEventListener('pointermove', onMove);
+            window.removeEventListener('pointerup', onUp);
+        };
+    }, []);
+
+    const startDrag = (mode: DragMode) => (evt: ReactPointerEvent) => {
+        evt.preventDefault();
+        dragMode.current = mode;
+        setActiveDrag(mode);
+    };
+
+    return (
+        <div style={{
+            width: '100%',
+            height: '100%',
+            background: PANEL_BG,
+            boxSizing: 'border-box',
+            display: 'flex',
+            flexDirection: 'column',
+            overflow: 'hidden',
+            outline: BORDER,
+            outlineOffset: '-1px',
+        }}>
+            <Toolbar onOpenTutorial={() => setTourStep(0)}/>
+            <div
+                ref={gridRef}
+                style={{
+                    flex: '1 1 auto',
+                    minHeight: 0,
+                    position: 'relative',
+                    display: 'flex',
+                    padding: 6,
+                    boxSizing: 'border-box',
+                }}
+            >
+                <div style={{ width: `${colFrac * 100}%`, minWidth: 0, display: 'flex', flexDirection: 'column', boxSizing: 'border-box' }}>
+                    <div data-tour="code" style={{ height: `${rowFracLeft * 100}%`, minHeight: 0, paddingRight: 3, paddingBottom: 3, boxSizing: 'border-box' }}><CodePanel/></div>
+                    <div data-tour="fields" style={{ height: `${(1 - rowFracLeft) * 100}%`, minHeight: 0, paddingRight: 3, paddingTop: 3, boxSizing: 'border-box' }}><FieldsPanel/></div>
+                </div>
+                <div style={{ width: `${(1 - colFrac) * 100}%`, minWidth: 0, display: 'flex', flexDirection: 'column', boxSizing: 'border-box' }}>
+                    <div data-tour="registers" style={{ height: `${rowFracRight * 100}%`, minHeight: 0, paddingLeft: 3, paddingBottom: 3, boxSizing: 'border-box' }}><RegistersPanel/></div>
+                    <div data-tour="memory" style={{ height: `${(1 - rowFracRight) * 100}%`, minHeight: 0, paddingLeft: 3, paddingTop: 3, boxSizing: 'border-box' }}>
+                        <MemoryPanel onHeaderMinWidthChange={(w) => { memoryHeaderMinWidthRef.current = w; }}/>
+                    </div>
+                </div>
+
+                <ResizeDivider orientation="col" frac={colFrac} active={activeDrag === 'col' || activeDrag === 'both'} forceVisible={centerHovered} onPointerDown={startDrag('col')}/>
+                <ResizeDivider orientation="row" frac={rowFracLeft} spanStart={0} spanEnd={colFrac} active={activeDrag === 'rowLeft' || activeDrag === 'both'} forceVisible={centerHovered} onPointerDown={startDrag('rowLeft')}/>
+                <ResizeDivider orientation="row" frac={rowFracRight} spanStart={colFrac} spanEnd={1} active={activeDrag === 'rowRight' || activeDrag === 'both'} forceVisible={centerHovered} onPointerDown={startDrag('rowRight')}/>
+                {rowsAligned && <CenterHandle colFrac={colFrac} rowFrac={rowFracLeft} onPointerDown={startDrag('both')} onHoverChange={setCenterHovered}/>}
+            </div>
+            {tourStep !== null && (
+                <TutorialOverlay
+                    stepIndex={tourStep}
+                    onNext={() => setTourStep(s => Math.min((s ?? 0) + 1, TOUR_STEPS.length - 1))}
+                    onPrev={() => setTourStep(s => Math.max((s ?? 0) - 1, 0))}
+                    onClose={() => setTourStep(null)}
+                />
+            )}
+        </div>
+    );
+}
+
+function ResizeDivider(props: { orientation: 'col' | 'row', frac: number, spanStart?: number, spanEnd?: number, active: boolean, forceVisible: boolean, onPointerDown: (evt: ReactPointerEvent) => void }) {
+    const { accentColor } = useThemeStore();
+    const isCol = props.orientation === 'col';
+    const [hovered, setHovered] = useState(false);
+    const visible = hovered || props.active || props.forceVisible;
+    const start = props.spanStart ?? 0;
+    const end = props.spanEnd ?? 1;
+
+    return (
+        <div
+            onPointerDown={props.onPointerDown}
+            onPointerEnter={() => setHovered(true)}
+            onPointerLeave={() => setHovered(false)}
+            style={{
+                position: 'absolute',
+                zIndex: 2,
+                cursor: isCol ? 'col-resize' : 'row-resize',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                ...(isCol
+                    ? { top: 0, bottom: 0, left: `calc(${props.frac * 100}% - 4px)`, width: 8 }
+                    : { left: `${start * 100}%`, width: `${(end - start) * 100}%`, top: `calc(${props.frac * 100}% - 4px)`, height: 8 }),
+            }}
+        >
+            <div style={{ background: accentColor, opacity: visible ? 1 : 0, transition: 'opacity 0.1s', ...(isCol ? { width: 2, height: '100%' } : { height: 2, width: '100%' }) }}/>
+        </div>
+    );
+}
+
+function CenterHandle(props: { colFrac: number, rowFrac: number, onPointerDown: (evt: ReactPointerEvent) => void, onHoverChange: (hovered: boolean) => void }) {
+    return (
+        <div
+            onPointerDown={props.onPointerDown}
+            onPointerEnter={() => props.onHoverChange(true)}
+            onPointerLeave={() => props.onHoverChange(false)}
+            style={{
+                position: 'absolute',
+                zIndex: 3,
+                left: `calc(${props.colFrac * 100}% - 7px)`,
+                top: `calc(${props.rowFrac * 100}% - 7px)`,
+                width: 14,
+                height: 14,
+                cursor: 'move',
+            }}
+        />
+    );
+}
+
+function Toolbar(props: { onOpenTutorial: () => void }) {
+    const { running, runInterpreter, stopInterpreter, runInterpreterSBS, clearFunc, machine } = useMachineStore();
+    const { accentTextColor } = useThemeStore();
+    const toggleRun = () => running ? stopInterpreter() : runInterpreter();
+
+    return (
+        <div style={{
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            padding: '6px 8px',
+            background: PANEL_BG,
+            borderBottom: '2px solid #333333',
+            flexShrink: 0,
+        }}>
+            <div data-tour="controls" style={{ display: 'flex', gap: 6 }}>
+                <ToolbarButton label={running ? 'Stop' : 'Run'} icon={<PlayIcon/>} onClick={toggleRun}/>
+                <ToolbarButton label="Step" icon={<StepIcon/>} onClick={runInterpreterSBS} disabled={running}/>
+                <ToolbarButton label="Clear" icon={<TrashIcon/>} onClick={clearFunc} color="#CC3E44"/>
+                <ToolbarButton label="" icon={<QuestionMarkIcon/>} onClick={props.onOpenTutorial} title="Show tutorial"/>
+            </div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                <span data-tour="psw" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                    <span style={{ color: 'white', fontSize: 10, fontFamily: UI_FONT, textTransform: 'uppercase' }}>PSW:</span>
+                    <span style={{ background: '#333333', borderRadius: 2, color: accentTextColor, fontSize: 10, fontFamily: UI_FONT, padding: '2px 6px' }}>
+                        {machine?.psw ?? 0}
+                    </span>
+                </span>
+                <AccentColorPicker/>
+            </div>
+        </div>
+    );
+}
+
+// Matches the classic ISPF/3270 terminal color palette (red, blue, green, yellow, white, pink,
+// turquoise), tuned for enough contrast on this dark UI - e.g. yellow/white use a more muted
+// shade rather than a pure/neon one, since those wash out too easily.
+const ACCENT_PRESETS = ['#E5484D', '#4C9EEB', '#3DD68C', '#E5C53D', '#E6E6E6', '#F074B0', '#3DC7C7'];
+
+function AccentColorPicker() {
+    const { accentColor, setAccentColor } = useThemeStore();
+    const [open, setOpen] = useState(false);
+    const popoverRef = useRef<HTMLDivElement>(null);
+
+    // Close on any click outside the button/popover, rather than requiring an explicit close
+    // action.
+    useEffect(() => {
+        if (!open) return;
+        const onPointerDown = (evt: PointerEvent) => {
+            if (popoverRef.current && !popoverRef.current.contains(evt.target as Node)) {
+                setOpen(false);
+            }
+        };
+        window.addEventListener('pointerdown', onPointerDown);
+        return () => window.removeEventListener('pointerdown', onPointerDown);
+    }, [open]);
+
+    return (
+        <div ref={popoverRef} data-tour="theme" style={{ position: 'relative' }}>
+            <button
+                onClick={() => setOpen(o => !o)}
+                title="Change accent color"
+                style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    width: 20,
+                    height: 20,
+                    padding: 0,
+                    background: PANEL_BG,
+                    color: 'white',
+                    border: BORDER,
+                    borderRadius: 3,
+                    cursor: 'pointer',
+                }}
+            >
+                <PaintbrushIcon/>
+            </button>
+            {open && (
+                <div
+                    style={{
+                        position: 'absolute',
+                        top: '120%',
+                        right: 0,
+                        zIndex: 30,
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: 8,
+                        padding: 10,
+                        background: PANEL_BG,
+                        border: BORDER,
+                        borderRadius: 4,
+                        boxShadow: '0 4px 12px rgba(0, 0, 0, 0.4)',
+                    }}
+                >
+                    <div style={{ display: 'flex', gap: 6 }}>
+                        {ACCENT_PRESETS.map(color => {
+                            const selected = color.toUpperCase() === accentColor.toUpperCase();
+                            // A plain white selection ring would disappear against a light
+                            // preset (e.g. the white/yellow swatches), so pick whichever of
+                            // black/white actually stands out against this specific color.
+                            const ringColor = getContrastColor(color);
+                            return (
+                                <button
+                                    key={color}
+                                    onClick={() => setAccentColor(color)}
+                                    title={color}
+                                    style={{
+                                        width: 20,
+                                        height: 20,
+                                        padding: 0,
+                                        borderRadius: '50%',
+                                        background: color,
+                                        cursor: 'pointer',
+                                        border: selected ? `2px solid ${ringColor}` : '1px solid #333333',
+                                    }}
+                                />
+                            );
+                        })}
+                    </div>
+                    <input
+                        type="color"
+                        value={accentColor}
+                        onChange={(evt) => setAccentColor(evt.target.value)}
+                        style={{ width: '100%', height: 28, padding: 0, background: 'transparent', border: BORDER, borderRadius: 3, cursor: 'pointer' }}
+                    />
+                </div>
+            )}
+        </div>
+    );
+}
+
+function QuestionMarkIcon() {
+    return (
+        <svg width="11" height="11" viewBox="0 0 16 16" fill="none">
+            <path d="M5.3 5.6C5.3 4 6.5 3 8 3s2.7 1 2.7 2.3c0 1.1-.6 1.7-1.5 2.3-.8.5-1.2.9-1.2 1.8" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round"/>
+            <circle cx="8" cy="12.6" r="0.9" fill="currentColor"/>
+        </svg>
+    );
+}
+
+function PaintbrushIcon() {
+    return (
+        <svg width="12" height="12" viewBox="0 0 16 16" fill="none">
+            <path d="M13.1 1.9c.6.6.6 1.5 0 2.1L6.8 10.3 4.7 8.2l6.3-6.3c.6-.6 1.5-.6 2.1 0Z" fill="currentColor"/>
+            <path d="M4.7 8.2 2.3 13.4c-.15.32.18.65.5.5l5.2-2.4-3.3-3.3Z" fill="currentColor"/>
+        </svg>
+    );
+}
+
+function ToolbarButton(props: { label: string, icon: ReactNode, onClick: () => void, disabled?: boolean, color?: string, title?: string }) {
+    return (
+        <button
+            onClick={props.onClick}
+            disabled={props.disabled}
+            title={props.title}
+            style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: props.label ? 6 : 0,
+                background: PANEL_BG,
+                color: props.color ?? 'white',
+                border: BORDER,
+                borderRadius: 4,
+                padding: '4px 10px',
+                fontSize: 12,
+                fontFamily: UI_FONT,
+                cursor: props.disabled ? 'default' : 'pointer',
+                opacity: props.disabled ? 0.5 : 1,
+            }}
+        >
+            {props.icon}
+            {props.label}
+        </button>
+    );
+}
+
+// Small self-contained SVG glyphs (no icon font/library dependency) - each uses `currentColor`
+// so it automatically matches whatever `color` the surrounding ToolbarButton is given.
+function PlayIcon() {
+    return (
+        <svg width="10" height="10" viewBox="0 0 16 16" fill="none">
+            <path d="M3 1.5 L14 8 L3 14.5 Z" fill="currentColor"/>
+        </svg>
+    );
+}
+
+function StepIcon() {
+    return (
+        <svg width="12" height="10" viewBox="0 0 20 16" fill="none">
+            <rect x="0" y="1" width="2.2" height="14" fill="currentColor"/>
+            <path d="M6 1.5 L18 8 L6 14.5 Z" fill="currentColor"/>
+        </svg>
+    );
+}
+
+function TrashIcon() {
+    return (
+        <svg width="11" height="11" viewBox="0 0 16 16" fill="none">
+            <path d="M2 4H14M6 4V2H10V4M4 4L4.75 14H11.25L12 4" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round"/>
+            <line x1="6.5" y1="6.5" x2="6.5" y2="11.5" stroke="currentColor" strokeWidth="1.1" strokeLinecap="round"/>
+            <line x1="9.5" y1="6.5" x2="9.5" y2="11.5" stroke="currentColor" strokeWidth="1.1" strokeLinecap="round"/>
+        </svg>
+    );
+}
+
+function CodePanel() {
+    const { machine } = useMachineStore();
+    const { accentColor, accentTextColor } = useThemeStore();
+    const [tab, setTab] = useState<'CODE' | 'WTO'>('CODE');
+
+    // Tracks how much of `machine.wto` has actually been seen. While the WTO tab is open this
+    // stays synced to the live length (so nothing there ever counts as "new"); once the user
+    // switches away, it freezes, so any WTO output appended afterwards lights up the dot.
+    const [seenWtoLength, setSeenWtoLength] = useState(machine.wto.length);
+    useEffect(() => {
+        if (tab === 'WTO') setSeenWtoLength(machine.wto.length);
+    }, [tab, machine.wto.length]);
+    const hasNewWto = machine.wto.length > seenWtoLength;
+
+    // Trailing whitespace is meaningless visually but, since it renders with `white-space: pre`,
+    // it still pads out the row's content width - which was forcing a horizontal scrollbar with
+    // nothing visible to justify it.
+    const lines = machine.rawCode ? machine.rawCode.split('\n').map(line => line.trimEnd()) : [];
+
+    const currentLineIdx = getCurrentLineIdx(machine);
+    const { breakpoints, toggleBreakpoint } = useBreakpointStore();
+
+    let nextInstr = machine.parsedCode[machine.psw];
+    if (nextInstr?.codeLine.operation === 'DS') {
+        nextInstr = machine.parsedCode[machine.psw + 1];
+    }
+
+    // Scroll the current PSW's line into view whenever it changes (Run/Step), so execution
+    // stays visible without the user needing to scroll manually.
+    const highlightedRowRef = useRef<HTMLDivElement>(null);
+    useEffect(() => {
+        highlightedRowRef.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    }, [currentLineIdx]);
+
+    return (
+        <PanelFrame>
+            <PanelHeader>
+                <TabButton label="Code" active={tab === 'CODE'} onClick={() => setTab('CODE')}/>
+                <TabButton label="WTO" active={tab === 'WTO'} onClick={() => setTab('WTO')} dot={hasNewWto}/>
+            </PanelHeader>
+            <PanelBody>
+                {tab === 'CODE'
+                    ? (lines.length
+                        ? (
+                            // inline-block + minWidth:'100%' lets this grow to the widest line's
+                            // natural (max-content) width when a line is too long to fit, rather
+                            // than staying pinned to the panel's own width - otherwise each row's
+                            // highlight background would stop at the panel's edge instead of
+                            // spanning all the way to where horizontal scrolling actually ends.
+                            <div style={{ display: 'inline-block', minWidth: '100%' }}>
+                                {lines.map((line, i) => (
+                                    <CodeLineRow
+                                        key={i}
+                                        lineNum={machine.hiStart + i + 1}
+                                        text={line}
+                                        highlighted={i === currentLineIdx}
+                                        accentColor={accentColor}
+                                        rowRef={i === currentLineIdx ? highlightedRowRef : undefined}
+                                        hasBreakpoint={breakpoints.has(i)}
+                                        onToggleBreakpoint={() => toggleBreakpoint(i)}
+                                    />
+                                ))}
+                            </div>
+                        )
+                        : <EmptyState text="No code loaded"/>)
+                    : <pre style={{ margin: 0, color: 'white', fontFamily: MONO, fontSize: 12, whiteSpace: 'pre-wrap' }}>{machine.wto || ''}</pre>
+                }
+            </PanelBody>
+            <PanelFooter>
+                <span style={{ color: 'white', fontSize: 10, fontFamily: UI_FONT, textTransform: 'uppercase' }}>Queued Instruction:</span>
+                <span style={{ background: '#333333', borderRadius: 2, color: accentTextColor, fontSize: 10, fontFamily: UI_FONT, padding: '2px 6px' }}>
+                    {nextInstr?.codeLine.rawCode?.trim() || 'None'}
+                </span>
+            </PanelFooter>
+        </PanelFrame>
+    );
+}
+
+function CodeLineRow(props: { lineNum: number, text: string, highlighted: boolean, accentColor: string, rowRef?: RefObject<HTMLDivElement | null>, hasBreakpoint: boolean, onToggleBreakpoint: () => void }) {
+    // The highlighted line's background IS the accent color, so its text needs to pick
+    // whichever of black/white actually contrasts with that specific color - a bright preset
+    // (yellow, white) would make plain white text illegible otherwise.
+    const highlightedTextColor = getContrastColor(props.accentColor);
+    return (
+        <div ref={props.rowRef} style={{ display: 'flex', width: '100%', boxSizing: 'border-box', gap: 11, padding: '0 8px', background: props.highlighted ? props.accentColor : 'transparent' }}>
+            <div
+                onClick={props.onToggleBreakpoint}
+                title={props.hasBreakpoint ? 'Remove breakpoint' : 'Set breakpoint'}
+                style={{ display: 'flex', alignItems: 'center', gap: 5, cursor: 'pointer', minWidth: 28 }}
+            >
+                <div style={{
+                    width: 7,
+                    height: 7,
+                    flexShrink: 0,
+                    borderRadius: '50%',
+                    background: props.hasBreakpoint ? props.accentColor : 'transparent',
+                }}/>
+                <div style={{ flex: 1, color: props.highlighted ? highlightedTextColor : DIM, fontFamily: MONO, fontSize: 12, lineHeight: '22px', textAlign: 'right' }}>
+                    {props.lineNum}
+                </div>
+            </div>
+            <div style={{ color: props.highlighted ? highlightedTextColor : 'white', fontFamily: MONO, fontSize: 12, lineHeight: '22px', whiteSpace: 'pre' }}>{props.text}</div>
+        </div>
+    );
+}
+
+// Register cell minimum width used to decide how many columns fit. Kept as a divisor of 16
+// (8/4/2/1) so the grid never ends up with an uneven, ragged last row.
+const REGISTER_CELL_MIN_WIDTH = 110;
+const REGISTER_COLUMN_STEPS = [8, 4, 2, 1];
+
+// Register values are 32-bit (4 bytes), unlike a single memory byte, so each display mode
+// needs its own max length/formatting: 8 hex digits, up to 10 decimal digits, 32 binary
+// digits, or 4 characters (one per byte, matching the same left-to-right MSB->LSB order the
+// hex string already reads in).
+const REGISTER_MODE_MAXLEN: Record<ByteMode, number> = { hex: 8, dec: 10, bin: 32, ascii: 4 };
+
+function formatRegister(mode: ByteMode, value: bigint): string {
+    switch (mode) {
+        case 'hex': return value.toString(16).toUpperCase().padStart(8, '0');
+        case 'dec': return value.toString(10);
+        case 'bin': return value.toString(2).padStart(32, '0');
+        case 'ascii': {
+            let s = '';
+            for (let shift = 24; shift >= 0; shift -= 8) {
+                const byte = Number((value >> BigInt(shift)) & 0xFFn);
+                s += (byte >= 32 && byte <= 126) ? String.fromCharCode(byte) : '.';
+            }
+            return s;
+        }
+    }
+}
+
+function RegistersPanel() {
+    const gridRef = useRef<HTMLDivElement>(null);
+    const [columns, setColumns] = useState(4);
+    const [mode, setMode] = useState<ByteMode>('hex');
+
+    useEffect(() => {
+        const el = gridRef.current;
+        if (!el) return;
+
+        const observer = new ResizeObserver(entries => {
+            const width = entries[0].contentRect.width;
+            const fit = REGISTER_COLUMN_STEPS.find(n => width >= REGISTER_CELL_MIN_WIDTH * n);
+            setColumns(fit ?? 1);
+        });
+        observer.observe(el);
+        return () => observer.disconnect();
+    }, []);
+
+    return (
+        <PanelFrame>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', rowGap: 6, padding: '6px 8px', background: PANEL_BG, borderBottom: BORDER, flexShrink: 0 }}>
+                <PanelLabel text="Registers"/>
+                <ByteModeToggle mode={mode} onChange={setMode}/>
+            </div>
+            <PanelBody>
+                <div ref={gridRef} style={{ display: 'grid', gridTemplateColumns: `repeat(${columns}, 1fr)`, gap: 8 }}>
+                    {Array.from({ length: 16 }, (_, i) => <RegisterCell key={i} index={i} mode={mode}/>)}
+                </div>
+            </PanelBody>
+        </PanelFrame>
+    );
+}
+
+function RegisterCell(props: { index: number, mode: ByteMode }) {
+    const label = `R${props.index}` as RegisterName;
+    const { machine, updateRegister } = useMachineStore();
+
+    const storedValue = formatRegister(props.mode, machine.registers[label]);
+    const [text, setText] = useState(storedValue);
+    const [focused, setFocused] = useState(false);
+
+    // While the field is focused, keep whatever the user is typing verbatim instead of
+    // re-formatting on every render - that re-formatting is what previously reset the cursor
+    // to the end and made it impossible to edit anywhere but the last digit. Once the user
+    // leaves the field (or the register changes elsewhere, or the display mode changes),
+    // resync to the canonical formatted value.
+    useEffect(() => {
+        if (!focused) setText(storedValue);
+    }, [storedValue, focused]);
+
+    const onChange = (evt: ChangeEvent<HTMLInputElement>) => {
+        let raw = evt.target.value;
+        if (raw.length > REGISTER_MODE_MAXLEN[props.mode]) return;
+
+        let value: number;
+        if (props.mode === 'hex') {
+            raw = raw.toUpperCase();
+            if (!/^[0-9A-F]*$/.test(raw)) return;
+            value = raw.length ? parseInt(raw, 16) : 0;
+        } else if (props.mode === 'dec') {
+            if (!/^[0-9]*$/.test(raw)) return;
+            if (raw.length && parseInt(raw, 10) > 0xFFFFFFFF) return;
+            value = raw.length ? parseInt(raw, 10) : 0;
+        } else if (props.mode === 'bin') {
+            if (!/^[01]*$/.test(raw)) return;
+            value = raw.length ? parseInt(raw, 2) : 0;
+        } else {
+            value = 0;
+            for (let i = 0; i < 4; i++) {
+                value = value * 256 + (i < raw.length ? raw.charCodeAt(i) : 0);
+            }
+        }
+
+        setText(raw);
+        updateRegister(props.index, value);
+    };
+
+    return (
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, minWidth: 0, background: PANEL_BG, border: BORDER, padding: '6px 10px', boxSizing: 'border-box' }}>
+            <label htmlFor={label} style={{ flexShrink: 0, color: TEXT, fontFamily: MONO, fontSize: 12 }}>{label}</label>
+            <input
+                id={label}
+                name={label}
+                value={text}
+                onChange={onChange}
+                onFocus={() => setFocused(true)}
+                onBlur={() => setFocused(false)}
+                style={{ flex: '1 1 auto', minWidth: 0, background: 'transparent', border: 'none', color: 'white', fontFamily: MONO, fontSize: 12, textAlign: 'right' }}
+            />
+        </div>
+    );
+}
+
+const FIELDS_MODES: readonly ByteMode[] = ['hex', 'dec', 'bin'];
+
+function FieldsPanel() {
+    const { machine } = useMachineStore();
+    const [tab, setTab] = useState<'JSON' | 'FIELDS'>('FIELDS');
+    const [mode, setMode] = useState<ByteMode>('hex');
+
+    return (
+        <PanelFrame>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', rowGap: 6, padding: '6px 8px', background: PANEL_BG, borderBottom: BORDER, flexShrink: 0 }}>
+                <div style={{ display: 'flex', gap: 16 }}>
+                    <TabButton label="Fields" active={tab === 'FIELDS'} onClick={() => setTab('FIELDS')}/>
+                    <TabButton label="JSON" active={tab === 'JSON'} onClick={() => setTab('JSON')}/>
+                </div>
+                {tab === 'FIELDS' && <ByteModeToggle mode={mode} onChange={setMode} modes={FIELDS_MODES}/>}
+            </div>
+            <PanelBody>
+                {tab === 'JSON'
+                    ? <pre style={{ margin: 0, color: 'white', fontFamily: MONO, fontSize: 12, whiteSpace: 'pre-wrap' }}>{JSON.stringify(machine.dsectParsed, null, 2)}</pre>
+                    : <FieldsTable mode={mode}/>
+                }
+            </PanelBody>
+        </PanelFrame>
+    );
+}
+
+function FieldsTable(props: { mode: ByteMode }) {
+    const { machine } = useMachineStore();
+    const { accentTextColor } = useThemeStore();
+    let mem = new Memory();
+    mem.memory = machine.memory.memory;
+
+    return (
+        <table style={{ width: '100%', borderCollapse: 'collapse' }}>
+            <tbody>
+                {machine.dsectParsed.map((dsect, dsectIdx) => (
+                    <Fragment key={dsectIdx}>
+                        <tr>
+                            <td colSpan={5} style={{ color: accentTextColor, fontFamily: UI_FONT, fontSize: 11, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.05em', padding: '4px 8px' }}>
+                                {dsect[0]?.Name || `DSECT ${dsectIdx + 1}`}
+                            </td>
+                        </tr>
+                        <tr>
+                            <TableHeaderCell text="Field"/>
+                            <TableHeaderCell text="Type"/>
+                            <TableHeaderCell text="Bytelen"/>
+                            <TableHeaderCell text="Offset"/>
+                            <TableHeaderCell text="Value"/>
+                        </tr>
+                        {dsect.slice(1).map((field, i) => <FieldsRow key={i} base={dsect[0].offset} field={field} mem={mem} mode={props.mode}/>)}
+                    </Fragment>
+                ))}
+            </tbody>
+        </table>
+    );
+}
+
+// Formats a Fullword/Halfword's raw value per the fields hex/dec/bin toggle - `bits` pads the
+// binary form to the field's actual width (32 or 16).
+function formatFieldNumber(mode: ByteMode, raw: bigint, bits: number): string {
+    if (mode === 'dec') return raw.toString(10);
+    if (mode === 'bin') return raw.toString(2).padStart(bits, '0');
+    return raw.toString(16).toUpperCase();
+}
+
+function FieldsRow(props: { base: number, field: DSinterface, mem: Memory, mode: ByteMode }) {
+    let value = '';
+    const type = props.field.DStype;
+
+    if (type === 'Fullword') {
+        value = formatFieldNumber(props.mode, props.mem.readFullword(props.base + props.field.offset), 32);
+    } else if (type === 'Halfword') {
+        value = formatFieldNumber(props.mode, props.mem.readHalfword(props.base + props.field.offset), 16);
+    } else if (type === 'Character Length') {
+        const len = props.field.bytelength;
+        const base = props.base + props.field.offset;
+        for (let i = 0; i < len; i++) {
+            const byte = Number(props.mem.readByte(base + i));
+            if (byte === 0) break;
+            value += String.fromCharCode(byte);
+        }
+    } else {
+        return null;
+    }
+
+    let offsetDisplay: ReactNode;
+    if (props.mode === 'dec') offsetDisplay = String(props.field.offset);
+    else if (props.mode === 'bin') offsetDisplay = props.field.offset.toString(2);
+    else offsetDisplay = <><span style={{ color: DIM }}>0x</span>{props.field.offset.toString(16).toUpperCase()}</>;
+
+    return (
+        <tr>
+            <td style={{ color: TEXT, fontFamily: MONO, fontSize: 12, padding: '4px 8px', border: BORDER }}>{props.field.Name || '*FILLER*'}</td>
+            <td style={{ color: TEXT, fontFamily: MONO, fontSize: 12, padding: '4px 8px', border: BORDER }}>{props.field.DStype}</td>
+            <td style={{ color: TEXT, fontFamily: MONO, fontSize: 12, padding: '4px 8px', border: BORDER }}>{props.field.bytelength ?? 'N/A'}</td>
+            <td style={{ color: TEXT, fontFamily: MONO, fontSize: 12, padding: '4px 8px', border: BORDER }}>{offsetDisplay}</td>
+            <td style={{ padding: 2, border: BORDER, boxSizing: 'border-box' }}>
+                <FieldsValueCell address={props.base + props.field.offset} dstype={type} bytelength={props.field.bytelength} value={value} mode={props.mode}/>
+            </td>
+        </tr>
+    );
+}
+
+function FieldsValueCell(props: { address: number, dstype: string, bytelength: number, value: string, mode: ByteMode }) {
+    const { setFieldValue } = useMachineStore();
+    // Fullword/Halfword are the only types this hex/dec/bin toggle applies to - Character
+    // Length is always free text, unaffected by it.
+    const isNumericType = props.dstype === 'Fullword' || props.dstype === 'Halfword';
+    const bits = props.dstype === 'Fullword' ? 32 : 16;
+    const maxValue = props.dstype === 'Fullword' ? 0xFFFFFFFF : 0xFFFF;
+    const maxLen = !isNumericType
+        ? props.bytelength
+        : props.mode === 'dec' ? String(maxValue).length
+        : props.mode === 'bin' ? bits
+        : bits / 4;
+
+    const [text, setText] = useState(props.value);
+    const [focused, setFocused] = useState(false);
+
+    // Same edit-anywhere-without-reverting fix as RegisterCell/MemoryByteCell: keep whatever's
+    // typed verbatim while focused, and only resync to the freshly-read value on blur, when it
+    // changes elsewhere (Run/Step/Clear), or when the display mode itself changes.
+    useEffect(() => {
+        if (!focused) setText(props.value);
+    }, [props.value, focused]);
+
+    const onChange = (evt: ChangeEvent<HTMLInputElement>) => {
+        let raw = evt.target.value;
+        if (raw.length > maxLen) return;
+
+        if (!isNumericType) {
+            setText(raw);
+            setFieldValue(props.address, props.dstype, props.bytelength, raw);
+            return;
+        }
+
+        // setFieldValue always expects hex (see MachineStore.ts), so dec/bin input gets
+        // converted to hex here before being sent, same as MemoryByteCell/RegisterCell do for
+        // their own non-hex display modes.
+        let hexRaw: string;
+        if (props.mode === 'dec') {
+            if (!/^[0-9]*$/.test(raw)) return;
+            if (raw.length && parseInt(raw, 10) > maxValue) return;
+            hexRaw = raw.length ? parseInt(raw, 10).toString(16) : '';
+        } else if (props.mode === 'bin') {
+            if (!/^[01]*$/.test(raw)) return;
+            hexRaw = raw.length ? parseInt(raw, 2).toString(16) : '';
+        } else {
+            raw = raw.toUpperCase();
+            if (!/^[0-9A-F]*$/.test(raw)) return;
+            hexRaw = raw;
+        }
+
+        setText(raw);
+        setFieldValue(props.address, props.dstype, props.bytelength, hexRaw);
+    };
+
+    return (
+        <div style={{ display: 'flex', alignItems: 'center' }}>
+            {isNumericType && props.mode === 'hex' && <span style={{ color: DIM, fontFamily: MONO, fontSize: 12, paddingLeft: 4 }}>0x</span>}
+            <input
+                value={text}
+                onChange={onChange}
+                onFocus={() => setFocused(true)}
+                onBlur={() => setFocused(false)}
+                style={{ width: '100%', minWidth: 0, boxSizing: 'border-box', background: 'transparent', border: 'none', color: 'white', fontFamily: MONO, fontSize: 12 }}
+            />
+        </div>
+
+    );
+}
+
+// Each memory row is 16 bytes starting at a 4-byte-aligned address (DSECTs are always
+// allocated on 4-byte boundaries - see Memory.allocateMemory), so a byte's column index
+// within its row lines up exactly with true fullword/halfword alignment. This marks the
+// right edge of every halfword (2 bytes) and, more prominently, every fullword (4 bytes).
+function byteGroupBorder(col: number): string {
+    if (col % 4 === 3) return '2px solid #6b6b6b';
+    if (col % 2 === 1) return '1px solid #8a8a8a';
+    return BORDER;
+}
+
+const BYTE_MODES = ['hex', 'dec', 'bin', 'ascii'] as const;
+type ByteMode = typeof BYTE_MODES[number];
+const BYTE_MODE_LABELS: Record<ByteMode, string> = { hex: 'HEX', dec: 'DEC', bin: 'BIN', ascii: 'CHR' };
+const BYTE_MODE_MAXLEN: Record<ByteMode, number> = { hex: 2, dec: 3, bin: 8, ascii: 1 };
+
+function formatByte(mode: ByteMode, value: number): string {
+    switch (mode) {
+        case 'hex': return value.toString(16).toUpperCase().padStart(2, '0');
+        case 'dec': return value.toString(10).padStart(3, '0');
+        case 'bin': return value.toString(2).padStart(8, '0');
+        case 'ascii': return (value >= 32 && value <= 126) ? String.fromCharCode(value) : '.';
+    }
+}
+
+function ByteModeToggle(props: { mode: ByteMode, onChange: (mode: ByteMode) => void, modes?: readonly ByteMode[] }) {
+    const { accentTextColor } = useThemeStore();
+    const modes = props.modes ?? BYTE_MODES;
+    return (
+        <div style={{ display: 'flex', gap: 2 }}>
+            {modes.map(m => (
+                <button
+                    key={m}
+                    onClick={() => props.onChange(m)}
+                    style={{
+                        background: props.mode === m ? '#333333' : 'transparent',
+                        color: props.mode === m ? accentTextColor : DIM,
+                        border: BORDER,
+                        borderRadius: 2,
+                        padding: '2px 6px',
+                        fontSize: 10,
+                        fontFamily: UI_FONT,
+                        cursor: 'pointer',
+                    }}
+                >{BYTE_MODE_LABELS[m]}</button>
+            ))}
+        </div>
+    );
+}
+
+// Bytes-per-row steps the memory grid can switch between, and the table's minimum width at
+// each step: the fixed 70px address column (MEMORY_ADDRESS_COL_WIDTH) plus ~23px per byte
+// column, so each step keeps roughly the same per-column width as the others.
+const MEMORY_ADDRESS_COL_WIDTH = 70;
+const MEMORY_ROW_STEPS = [32, 16, 8, 4, 2] as const;
+const MEMORY_ROW_MIN_WIDTH: Record<number, number> = { 2: 115, 4: 165, 8: 255, 16: 440, 32: 810 };
+
+function MemoryPanel(props: { onHeaderMinWidthChange?: (width: number) => void }) {
+    const { machine } = useMachineStore();
+    const memory = machine.memory.memory;
+    const addresses = Object.keys(memory);
+    const [page, setPage] = useState<string>('');
+    const [mode, setMode] = useState<ByteMode>('hex');
+    const containerRef = useRef<HTMLDivElement>(null);
+    const [bytesPerRow, setBytesPerRow] = useState<number>(16);
+
+    // Measures the space actually available for the table (not the table itself, which would
+    // create a feedback loop) so it can switch from 16 to 32 bytes per row once there's enough
+    // room, instead of staying fixed at 16 and going needlessly wide/narrow.
+    useEffect(() => {
+        const el = containerRef.current;
+        if (!el) return;
+
+        const observer = new ResizeObserver(entries => {
+            const width = entries[0].contentRect.width;
+            const fit = MEMORY_ROW_STEPS.find(n => width >= MEMORY_ROW_MIN_WIDTH[n]);
+            setBytesPerRow(fit ?? 2);
+        });
+        observer.observe(el);
+        return () => observer.disconnect();
+    }, []);
+
+    // dsectParsed[i][0] is each DSECT's own header entry - its `offset` is the base address
+    // that entire DSECT was allocated at (see allocateMemory in AsmViewProvider), and its
+    // `Name` is the DSECT's name, so this maps each memory block back to the DSECT it holds.
+    const dsectNameByAddress = new Map<number, string>();
+    machine.dsectParsed.forEach(dsect => {
+        if (dsect[0]) dsectNameByAddress.set(dsect[0].offset, dsect[0].Name);
+    });
+    const activePage = addresses.includes(page) ? page : addresses[0];
+    const toDisplay = activePage ? memory[parseInt(activePage, 10)] : [];
+
+    const rows: number[][] = [];
+    for (let i = 0; i < toDisplay.length; i++) {
+        const rowIdx = Math.floor(i / bytesPerRow);
+        if (!rows[rowIdx]) rows[rowIdx] = [];
+        rows[rowIdx].push(toDisplay[i]);
+    }
+
+    // Only the "Memory" label + DSECT dropdown should be prevented from ever wrapping - the
+    // mode toggle buttons are fine dropping to their own line when space is tight.
+    const dsectGroup = (
+        <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+            <PanelLabel text="Memory"/>
+            {addresses.length > 0 && (
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                    <span style={{ color: DIM, fontSize: 11, fontFamily: UI_FONT, textTransform: 'uppercase' }}>DSECT:</span>
+                    <select
+                        value={activePage}
+                        onChange={(evt) => setPage(evt.target.value)}
+                        style={{ background: PANEL_BG, color: 'white', border: BORDER, fontSize: 11, fontFamily: MONO }}
+                    >
+                        {addresses.map(addr => {
+                            const name = dsectNameByAddress.get(parseInt(addr, 10));
+                            return <option key={addr} value={addr}>{name || `0x${parseInt(addr).toString(16).toUpperCase()}`}</option>;
+                        })}
+                    </select>
+                </div>
+            )}
+        </div>
+    );
+
+    // Measures how wide just the DSECT group needs to be to fit on one line, unwrapped, so the
+    // parent (RunScreen) can stop the column divider from ever dragging the panel narrower than
+    // that - an actual measurement of the real rendered content (DSECT name/count) rather than a
+    // guessed constant, since it varies with what's loaded. The mode toggle is deliberately left
+    // out of this measurement since it's fine for it to wrap to its own line.
+    const measureRef = useRef<HTMLDivElement>(null);
+    // Only the DSECT names/count actually affect this group's width - re-measuring (which forces
+    // a synchronous layout reflow) on every render would add needless overhead during a fast Run
+    // loop, where machine.memory updates every step.
+    const dsectKey = addresses.map(a => dsectNameByAddress.get(parseInt(a, 10)) ?? a).join('|');
+    useEffect(() => {
+        const el = measureRef.current;
+        if (!el || !props.onHeaderMinWidthChange) return;
+        props.onHeaderMinWidthChange(el.getBoundingClientRect().width);
+    }, [dsectKey]);
+
+    return (
+        <PanelFrame>
+            <div
+                ref={measureRef}
+                style={{ position: 'fixed', top: -9999, left: -9999, visibility: 'hidden', pointerEvents: 'none', display: 'flex', alignItems: 'center', whiteSpace: 'nowrap', width: 'max-content', padding: '6px 8px' }}
+            >
+                {dsectGroup}
+            </div>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', rowGap: 6, padding: '6px 8px', background: PANEL_BG, borderBottom: BORDER, flexShrink: 0 }}>
+                {dsectGroup}
+                <ByteModeToggle mode={mode} onChange={setMode}/>
+            </div>
+            <PanelBody>
+                <div ref={containerRef} style={{ width: '100%' }}>
+                    {rows.length === 0
+                        ? <EmptyState text="No memory allocated"/>
+                        : (
+                            <table style={{ width: '100%', minWidth: MEMORY_ROW_MIN_WIDTH[bytesPerRow], tableLayout: 'fixed', borderCollapse: 'collapse' }}>
+                                <tbody>
+                                    <tr>
+                                        <th style={{ width: MEMORY_ADDRESS_COL_WIDTH, textAlign: 'left', color: 'white', fontFamily: UI_FONT, fontSize: 12, fontWeight: 700, padding: '4px 8px', background: TABLE_HEADER_BG, border: BORDER }}>Address</th>
+                                        <th colSpan={bytesPerRow} style={{ textAlign: 'left', color: 'white', fontFamily: UI_FONT, fontSize: 12, fontWeight: 700, padding: '4px 8px', background: TABLE_HEADER_BG, border: BORDER, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>Content</th>
+                                    </tr>
+                                    {rows.map((row, i) => {
+                                        const addr = parseInt(activePage, 10) + bytesPerRow * i;
+                                        return (
+                                            <tr key={i}>
+                                                <th style={{ textAlign: 'left', color: 'white', fontFamily: MONO, fontSize: 12, fontWeight: 400, padding: '4px 8px', border: BORDER, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                                    0x{addr.toString(16).toUpperCase()}
+                                                </th>
+                                                {row.map((val, col) => (
+                                                    <td key={col} style={{ padding: 2, border: BORDER, borderRight: byteGroupBorder(col), boxSizing: 'border-box' }}>
+                                                        <MemoryByteCell page={Number(activePage)} idx={i * bytesPerRow + col} value={val} mode={mode}/>
+                                                    </td>
+                                                ))}
+                                            </tr>
+                                        );
+                                    })}
+                                </tbody>
+                            </table>
+                        )
+                    }
+                </div>
+            </PanelBody>
+        </PanelFrame>
+    );
+}
+
+function MemoryByteCell(props: { page: number, idx: number, value: number, mode: ByteMode }) {
+    const { setMem } = useMachineStore();
+
+    const storedValue = formatByte(props.mode, props.value);
+    const [text, setText] = useState(storedValue);
+    const [focused, setFocused] = useState(false);
+
+    // Same fix as RegisterCell: keep whatever's typed verbatim while focused instead of
+    // re-formatting on every render, which would otherwise reset the cursor to the end.
+    // Resync to the canonical formatted value on blur, when the byte changes elsewhere
+    // (Run/Step/Clear), or when the display mode itself changes.
+    useEffect(() => {
+        if (!focused) setText(storedValue);
+    }, [storedValue, focused]);
+
+    const onChange = (evt: ChangeEvent<HTMLInputElement>) => {
+        let raw = evt.target.value;
+        if (raw.length > BYTE_MODE_MAXLEN[props.mode]) return;
+
+        let byteValue: number;
+        if (props.mode === 'hex') {
+            raw = raw.toUpperCase();
+            if (!/^[0-9A-F]*$/.test(raw)) return;
+            byteValue = raw.length ? parseInt(raw, 16) : 0;
+        } else if (props.mode === 'dec') {
+            if (!/^[0-9]*$/.test(raw)) return;
+            if (raw.length && parseInt(raw, 10) > 255) return;
+            byteValue = raw.length ? parseInt(raw, 10) : 0;
+        } else if (props.mode === 'bin') {
+            if (!/^[01]*$/.test(raw)) return;
+            byteValue = raw.length ? parseInt(raw, 2) : 0;
+        } else {
+            byteValue = raw.length ? raw.charCodeAt(0) : 0;
+        }
+
+        setText(raw);
+        setMem(props.page, props.idx, byteValue.toString(16));
+    };
+
+    return (
+        <input
+            value={text}
+            onChange={onChange}
+            onFocus={() => setFocused(true)}
+            onBlur={() => setFocused(false)}
+            style={{ width: '100%', minWidth: 0, boxSizing: 'border-box', background: 'transparent', border: 'none', color: 'white', fontFamily: MONO, fontSize: 12, textAlign: 'center' }}
+        />
+    );
+}
+
+function PanelFrame(props: { children: ReactNode }) {
+    return (
+        <div style={{ height: '100%', width: '100%', boxSizing: 'border-box', display: 'flex', flexDirection: 'column', minHeight: 0, minWidth: 0, border: BORDER, overflow: 'hidden', background: PANEL_BG }}>
+            {props.children}
+        </div>
+    );
+}
+
+function PanelHeader(props: { children: ReactNode }) {
+    return (
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 16, rowGap: 6, padding: '6px 8px', background: PANEL_BG, borderBottom: BORDER, flexShrink: 0 }}>
+            {props.children}
+        </div>
+    );
+}
+
+function PanelBody(props: { children: ReactNode }) {
+    return <div style={{ flex: '1 1 auto', minHeight: 0, overflow: 'auto', padding: 8 }}>{props.children}</div>;
+}
+
+function PanelFooter(props: { children: ReactNode }) {
+    return (
+        <div style={{ display: 'flex', alignItems: 'center', gap: 4, padding: '4px 8px', background: PANEL_BG, borderTop: BORDER, flexShrink: 0 }}>
+            {props.children}
+        </div>
+    );
+}
+
+function PanelLabel(props: { text: string }) {
+    return <div style={{ color: 'white', fontSize: 12, fontFamily: UI_FONT, textTransform: 'uppercase' }}>{props.text}</div>;
+}
+
+function TabButton(props: { label: string, active: boolean, onClick: () => void, dot?: boolean }) {
+    const { accentColor } = useThemeStore();
+    return (
+        <div
+            onClick={props.onClick}
+            style={{ display: 'flex', alignItems: 'center', gap: 4, cursor: 'pointer', color: props.active ? 'white' : DIM, fontSize: 12, fontFamily: UI_FONT, textTransform: 'uppercase' }}
+        >
+            {props.label}
+            {props.dot && <span style={{ width: 6, height: 6, borderRadius: '50%', background: accentColor }}/>}
+        </div>
+    );
+}
+
+function TableHeaderCell(props: { text: string }) {
+    return <th style={{ textAlign: 'left', color: 'white', fontFamily: UI_FONT, fontSize: 12, fontWeight: 700, padding: '4px 8px', background: TABLE_HEADER_BG, border: BORDER }}>{props.text}</th>;
+}
+
+function EmptyState(props: { text: string }) {
+    return <div style={{ color: DIM, fontFamily: UI_FONT, fontSize: 12 }}>{props.text}</div>;
+}
+
+// A "target" names a `data-tour="..."` attribute placed on the element the step should spotlight;
+// omitting it (the last step) just shows a plain centered callout with no cutout.
+interface TourStep { target?: string, title: string, body: string }
+
+const TOUR_STEPS: TourStep[] = [
+    { target: 'controls', title: 'Run Controls', body: 'Run executes the loaded program continuously; clicking it again stops it mid-run. Step executes a single instruction at a time. Clear resets the registers, memory, and loaded code back to empty.' },
+    { target: 'psw', title: 'Program Status Word', body: 'The index of the next instruction that will execute within the loaded code. Watch it advance as you Step or Run.' },
+    { target: 'code', title: 'Code / WTO', body: 'The Code tab shows the loaded assembly, auto-scrolling to and highlighting the instruction the PSW points at. Click on or to the left of a line number to set a breakpoint (shown as a colored dot) - Run will stop right before executing that line. Switch to the WTO tab to see program output - a small dot appears on the tab when there’s new output you haven’t looked at yet.' },
+    { target: 'registers', title: 'Registers', body: 'The current value of every general-purpose register. Click a value to edit it directly, and use the HEX / DEC / BIN / CHR buttons to change how values are displayed.' },
+    { target: 'fields', title: 'Fields', body: 'Every field from each loaded DSECT, grouped by DSECT name, with its type, byte length, offset, and current value - values are editable here too. Switch to the JSON tab to see the raw parsed structure instead.' },
+    { target: 'memory', title: 'Memory', body: 'The raw bytes backing the selected DSECT. Use the dropdown to switch which DSECT you’re viewing, edit any byte directly, and use the HEX / DEC / BIN / CHR buttons to change the display mode. Thicker dividers mark halfword and fullword boundaries.' },
+    { title: 'Resizing Panels', body: 'Drag the thin divider between any two panels to resize them. Drag the spot where the vertical and horizontal dividers cross to resize all four panels together.' },
+    { target: 'theme', title: 'Accent Color', body: 'Click the paintbrush to pick a different accent color for the UI - choose one of the presets, or use the color wheel for something custom.' },
+];
+
+const TOUR_CALLOUT_WIDTH = 280;
+
+function calloutPosition(rect: DOMRect | null): { left: number, top: number } {
+    if (!rect) {
+        return {
+            left: Math.max(8, (window.innerWidth - TOUR_CALLOUT_WIDTH) / 2),
+            top: Math.max(8, (window.innerHeight - 140) / 2),
+        };
+    }
+    const spaceBelow = window.innerHeight - rect.bottom;
+    const top = spaceBelow > 170 ? rect.bottom + 12 : Math.max(8, rect.top - 170);
+    const left = Math.min(Math.max(8, rect.left), window.innerWidth - TOUR_CALLOUT_WIDTH - 8);
+    return { left, top };
+}
+
+function TutorialOverlay(props: { stepIndex: number, onNext: () => void, onPrev: () => void, onClose: () => void }) {
+    const { accentColor, accentTextColor } = useThemeStore();
+    const [rect, setRect] = useState<DOMRect | null>(null);
+    const step = TOUR_STEPS[props.stepIndex];
+
+    // Re-measures on a short interval (not just on window resize) so the spotlight tracks the
+    // target even when a divider drag reflows the layout - that doesn't fire a resize event since
+    // the viewport itself hasn't changed size.
+    useEffect(() => {
+        const measure = () => {
+            if (!step.target) { setRect(null); return; }
+            const el = document.querySelector(`[data-tour="${step.target}"]`);
+            setRect(el ? el.getBoundingClientRect() : null);
+        };
+        measure();
+        window.addEventListener('resize', measure);
+        const id = window.setInterval(measure, 200);
+        return () => { window.removeEventListener('resize', measure); window.clearInterval(id); };
+    }, [step.target]);
+
+    const pos = calloutPosition(rect);
+    const isLast = props.stepIndex === TOUR_STEPS.length - 1;
+
+    return (
+        <div style={{ position: 'fixed', inset: 0, zIndex: 1000 }}>
+            {rect ? (
+                <div style={{
+                    position: 'fixed',
+                    left: rect.left - 6,
+                    top: rect.top - 6,
+                    width: rect.width + 12,
+                    height: rect.height + 12,
+                    borderRadius: 6,
+                    border: `2px solid ${accentColor}`,
+                    // The huge spread on this box-shadow is what dims everything outside the
+                    // highlighted rectangle, without needing an SVG mask or a separate backdrop
+                    // element with a cutout - the box itself stays fully transparent.
+                    boxShadow: '0 0 0 9999px rgba(0, 0, 0, 0.65)',
+                    pointerEvents: 'none',
+                    zIndex: 1001,
+                }}/>
+            ) : (
+                <div style={{ position: 'fixed', inset: 0, background: 'rgba(0, 0, 0, 0.65)', zIndex: 1000 }}/>
+            )}
+
+            <div style={{
+                position: 'fixed',
+                left: pos.left,
+                top: pos.top,
+                width: TOUR_CALLOUT_WIDTH,
+                zIndex: 1002,
+                background: PANEL_BG,
+                border: `1px solid ${accentColor}`,
+                borderRadius: 6,
+                padding: 14,
+                boxSizing: 'border-box',
+                boxShadow: '0 8px 24px rgba(0, 0, 0, 0.5)',
+                fontFamily: UI_FONT,
+            }}>
+                <div style={{ color: accentTextColor, fontSize: 13, fontWeight: 700, marginBottom: 6 }}>{step.title}</div>
+                <div style={{ color: TEXT, fontSize: 12, lineHeight: 1.5, marginBottom: 12 }}>{step.body}</div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <span style={{ color: DIM, fontSize: 11 }}>{props.stepIndex + 1} / {TOUR_STEPS.length}</span>
+                    <div style={{ display: 'flex', gap: 6 }}>
+                        <TourButton label="Skip" onClick={props.onClose}/>
+                        {props.stepIndex > 0 && <TourButton label="Back" onClick={props.onPrev}/>}
+                        <TourButton label={isLast ? 'Done' : 'Next'} onClick={isLast ? props.onClose : props.onNext} accent/>
+                    </div>
+                </div>
+            </div>
+        </div>
+    );
+}
+
+function TourButton(props: { label: string, onClick: () => void, accent?: boolean }) {
+    const { accentColor, accentTextColor } = useThemeStore();
+    return (
+        <button
+            onClick={props.onClick}
+            style={{
+                background: props.accent ? accentColor : 'transparent',
+                color: props.accent ? accentTextColor : TEXT,
+                border: props.accent ? `1px solid ${accentColor}` : BORDER,
+                borderRadius: 4,
+                padding: '4px 10px',
+                fontSize: 12,
+                fontFamily: UI_FONT,
+                cursor: 'pointer',
+            }}
+        >
+            {props.label}
+        </button>
+    );
+}

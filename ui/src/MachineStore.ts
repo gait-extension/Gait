@@ -1,13 +1,21 @@
 import { create } from "zustand";
-import IMachineState, { RegisterName, serializeMachine } from "../../src/IMachineState";
+import IMachineState, { RegisterName, serializeMachine, getCurrentLineIdx } from "../../src/IMachineState";
 import VsCodeApi from "./VsCodeApi";
 import { produce } from "immer";
 import Memory from '../../src/Memory';
+import useBreakpointStore from "./BreakpointStore";
 
 export interface MachineStore {
     loaded: boolean;
     machine: IMachineState;
     running: boolean;
+    // `Memory` is a plain class, not marked immerable, so immer treats `machine.memory` as an
+    // opaque leaf and never drafts into it - mutating `machine.memory.memory[page][idx]` in
+    // place (see setMem) is invisible to immer's change detection, so zustand wouldn't notify
+    // subscribers on its own. Bumping this plain number alongside the mutation gives immer/
+    // zustand something they DO track, forcing the notification/re-render that setMem needs,
+    // without allocating a whole new Memory instance on every keystroke.
+    memoryTick: number;
     updateFromExtension: (machine: IMachineState) => void;
     stopFromExtension: () => void;
     updateRegister: (reg: number, value: number) => void;
@@ -16,7 +24,9 @@ export interface MachineStore {
     runInterpreterSBS: () => void;
     newWto: (input: string) => void;
     setMem: (page: number, idx: number, value: string) => void;
+    setFieldValue: (address: number, dstype: string, bytelength: number, raw: string) => void;
     clearFunc: () => void;
+    setLogoUri: (uri: string) => void;
 }
 
 const useMachineStore = create<MachineStore>((_set, get) => {
@@ -45,6 +55,7 @@ const useMachineStore = create<MachineStore>((_set, get) => {
     return ({
         loaded: false,
         running: false,
+        memoryTick: 0,
         machine: {
             psw: 0,
             rawCode: '',
@@ -61,6 +72,8 @@ const useMachineStore = create<MachineStore>((_set, get) => {
             },
             memory: new Memory(),
             DClist: [],
+            LogoUri: '',
+            hiStart: 0,
         },
 
         /* Example of how to update state. When you call this, it's just called like this:
@@ -100,10 +113,10 @@ const useMachineStore = create<MachineStore>((_set, get) => {
 
         clearFunc: setter((state) => {
             state.running = false;
+            useBreakpointStore.getState().clearBreakpoints();
             VsCodeApi.postMessage({
                 type: 'reset-machine-state',
             });
-            
         }),
 
         stopInterpreter: setter((state) => {
@@ -117,18 +130,50 @@ const useMachineStore = create<MachineStore>((_set, get) => {
             state.machine.wto = wto;
         }),
 
+        setLogoUri: setter((state, uri) => {
+            state.machine.LogoUri = uri;
+        }),
+
         setMem: setter((state, page, idx, value) => {
-            console.log(value);
             if (value.length === 0) {
                 state.machine.memory.memory[page][idx] = 0;
+                state.memoryTick++;
                 return;
             }
 
             let match = value.match(/^0*[0-9a-fA-F]{0,2}$/);
-            console.log(match);
             if (!match) return;
 
             state.machine.memory.memory[page][idx] = parseInt(value, 16);
+            state.memoryTick++;
+        }),
+
+        // Writes a DSECT field's edited value straight into the same underlying memory bytes
+        // the Fields table reads from - so it's consistent with, and immediately visible in,
+        // the Memory panel too.
+        setFieldValue: setter((state, address, dstype, bytelength, raw) => {
+            const mem = state.machine.memory;
+
+            try {
+                if (dstype === 'Fullword') {
+                    if (!/^[0-9a-fA-F]{0,8}$/.test(raw)) return;
+                    mem.writeFullword(address, raw.length ? parseInt(raw, 16) : 0);
+                } else if (dstype === 'Halfword') {
+                    if (!/^[0-9a-fA-F]{0,4}$/.test(raw)) return;
+                    mem.writeHalfword(address, raw.length ? parseInt(raw, 16) : 0);
+                } else if (dstype === 'Character Length') {
+                    if (raw.length > bytelength) return;
+                    for (let i = 0; i < bytelength; i++) {
+                        mem.writeByte(address + i, i < raw.length ? raw.charCodeAt(i) : 0);
+                    }
+                } else {
+                    return;
+                }
+            } catch {
+                return;
+            }
+
+            state.memoryTick++;
         })
     });
 });

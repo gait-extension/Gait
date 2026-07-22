@@ -11,16 +11,18 @@ export function nextRegister(reg: RegisterName): RegisterName {
     return RegisterNames[RegisterNames.indexOf(reg)+1];
 }
 
-export function nextInstruction(state: IMachineState) {
-    let nextInstr: Instruction;
-    let idx = state.psw;
-
-    do {
-        nextInstr = state.parsedCode[idx++];
-    } while (idx < state.parsedCode.length && nextInstr.spec.format.formatName === 'Dummy');
-
-    if (idx <= state.parsedCode.length) return nextInstr;
-    return null;
+// Walks forward from `machine.psw`, skipping entries whose parsed format is a no-op placeholder
+// (e.g. DS reservations), to find the source line the next real instruction sits on. Shared by
+// the webview (to highlight that line, and match it against user-set breakpoints for display)
+// and the extension host's run loop (to decide, on the exact same line numbering, whether the
+// instruction about to execute is one the user flagged) so both always agree on which line the
+// PSW is "sitting on".
+export function getCurrentLineIdx(machine: IMachineState): number {
+    let idx = machine.psw;
+    while (idx < machine.parsedCode.length && machine.parsedCode[idx].spec.format.formatName === 'Dummy') {
+        idx++;
+    }
+    return idx < machine.parsedCode.length ? machine.parsedCode[idx].codeLine.lineNum : -1;
 }
 
 export function serializeMachine(state: IMachineState) {

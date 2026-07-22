@@ -1,5 +1,5 @@
 import * as vscode from 'vscode';
-import IMachineState, { deserializeMachine, nextInstruction, serializeMachine } from './IMachineState';
+import IMachineState, { deserializeMachine, serializeMachine, getCurrentLineIdx } from './IMachineState';
 import { dsect_parser } from './DsectParser';
 import Memory from './Memory';
 import { csectParser } from './CsectParser';
@@ -15,11 +15,20 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
     private _view?: vscode.WebviewView;
     machineState: IMachineState;
     private running: boolean;
+    private loaded: boolean;
+    // Source line numbers (matching codeLine.lineNum, via getCurrentLineIdx) the user has set a
+    // breakpoint on. Kept in sync by the webview via 'set-breakpoints' - checked directly inside
+    // the run loop below rather than round-tripping through the webview per instruction, since
+    // execute() runs far faster than that round trip and would otherwise blow straight past
+    // wherever the breakpoint was by the time a stop request came back.
+    private breakpoints: Set<number>;
 
 
 
-    constructor(private readonly _extensionUri: vscode.Uri) { 
+    constructor(private readonly _extensionUri: vscode.Uri) {
         this.running = false;
+        this.loaded = false;
+        this.breakpoints = new Set();
         this.machineState = {
             registers: {
                 R0: 0n,
@@ -63,7 +72,7 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
         //load in logo image
         const logoPath = vscode.Uri.joinPath(this._extensionUri, 'media', '../graphics/FORGE-Logo.svg');
         const imageUri = this._view?.webview.asWebviewUri(logoPath);
-
+        
         this.machineState.LogoUri = imageUri.toString();
 
         webviewView.webview.options = {
@@ -84,6 +93,14 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
         this._getHtmlForWebview(webviewView.webview);
         webviewView.webview.onDidReceiveMessage(async data => {
 			switch (data.type) {
+                case 'webview-ready':
+                    {
+                        webviewView.webview.postMessage({ type: 'vm-init-logo', logoUri: this.machineState.LogoUri });
+                        if (this.loaded) {
+                            this.updateUI();
+                        }
+                        break;
+                    }
 				case 'run-interpreter':
 					{
                         this.machineState = deserializeMachine(data.machineState);
@@ -111,12 +128,18 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
                         this.running = false;
                         break;
                     }
+                case 'set-breakpoints':
+                    {
+                        this.breakpoints = new Set(data.lines);
+                        break;
+                    }
 			}
 		});
     }
     
     //interpret function that pulls highlighted code and moves it to view/processing
     public interpret_code() {
+        this.machineState.memory = new Memory();
         this.interpret_dsect();
         let [codePlaintext, startLine] = highlighted_section();
         let preCodePlaintext = get_up_to_highlighted_code();
@@ -156,14 +179,25 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
                 this.displayError(e as Error);
                 abend = true;
             }
-            
+
             if (this.machineState.wto.length !== wtoLen) {
                 this._view?.webview.postMessage({type: 'vm-new-wto', wto: this.machineState.wto});
             }
 
-            // update breakpoints AFTER running, so that if a breakpoint is hit, and the user hits
-            // run again, the breakpointed instruction will be executed
-            breakpoints = this.getBreakpointLines();
+            // Checked here - synchronously, right in this same loop - rather than waiting on a
+            // message back from the webview, since execute() can blow through many instructions
+            // faster than a round trip to the webview and back would ever catch up. psw now
+            // points at whatever's next, so this stops with the machine left exactly as-is,
+            // right before running the breakpointed line - same state as a single Step. Reuses
+            // the same 'vm-termination' message the natural-end/Stop paths send (the webview just
+            // needs `running` flipped back off and the current machine state), just skipping the
+            // psw reset those do, since here the whole point is to *not* lose the paused position.
+            if (this.breakpoints.has(getCurrentLineIdx(this.machineState))) {
+                this.running = false;
+                this._view?.show?.(true);
+                this._view?.webview.postMessage({ type: 'vm-termination', machineState: serializeMachine(this.machineState)});
+                return;
+            }
         }
 
         this.running = false;
@@ -236,6 +270,7 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
 
     public updateUI() {
         //update react frontend
+        this.loaded = true;
         let state = serializeMachine(this.machineState);
         this._view?.show?.(true);
         this._view?.webview.postMessage({ type: 'vm-run-update', machineState: state});
@@ -275,7 +310,11 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
         // Splits lines from entire module text input
         let dsectPlaintext = get_entire_module();
         let dsectLines = dsectPlaintext.split("\n");
-        let offsetCounter = 0;
+        // One running byte-offset counter per DSECT (indexed by dsectcounter), instead of a
+        // single counter shared across all of them - otherwise each DSECT's fields keep
+        // accumulating onto the SAME running total, and every DSECT ends up allocated a memory
+        // block sized to the combined length of every DSECT in the file instead of just its own.
+        let offsetCounters: number[] = [];
 
         //create variables for counting dsect and flag for in dsect
         let dsectcounter = 0;
@@ -305,10 +344,12 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
                 }else if(tokens[1] === "DSECT" && indsect === true){
                     indsect = true;
                     this.machineState.dsectParsed.push([]);
+                    offsetCounters.push(0);
                     dsectcounter++;
                 }else if(tokens[1] === "DSECT" && indsect === false){
                     indsect = true;
                     this.machineState.dsectParsed.push([]);
+                    offsetCounters.push(0);
                 }
                 
                 if(tokens[1] === "DC"){
@@ -388,14 +429,14 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
                     
                 }else if(indsect === true){
                     //handler for the offset counter for each DS/DC type
-                    let parsedobj = dsect_parser(dsectLines[i], offsetCounter);
+                    let parsedobj = dsect_parser(dsectLines[i], offsetCounters[dsectcounter]);
                     if(parsedobj.DStype === 'Unsupported'){
                         //do nothing
                     }else{
-                        
+
                         this.machineState.dsectParsed[dsectcounter].push(parsedobj);
-                        //add offset to counter after calculating in parser
-                        offsetCounter += this.machineState.dsectParsed[dsectcounter][this.machineState.dsectParsed[dsectcounter].length - 1].bytelength;
+                        //add offset to this DSECT's own counter after calculating in parser
+                        offsetCounters[dsectcounter] += this.machineState.dsectParsed[dsectcounter][this.machineState.dsectParsed[dsectcounter].length - 1].bytelength;
                     }
                 }
             }
@@ -409,7 +450,7 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
         //this.machineState.dsectParsed.length;
         let i = 0;
         while(i <= dsectcounter){
-            this.machineState.dsectParsed[i][0].offset = this.machineState.memory.allocateMemory(offsetCounter);
+            this.machineState.dsectParsed[i][0].offset = this.machineState.memory.allocateMemory(offsetCounters[i]);
             i++;
         }
         

@@ -74,7 +74,7 @@ HFIBDEMO RMODE ANY
 MAIN     DS    0H
 * Write Hello world                                                 
          MVC   DSB_WTOTEXT,=C'Hello World!'                            
-         LHI   R1,80                                    
+         LHI   R1,12                                    
          STH   R1,DSB_WTOLEN                                        
          WTO   TEXT=DSB_WTOPARM        
          DROP  R11               Drop DSB 
@@ -152,12 +152,19 @@ FLIP     DS    0H
          CR    R6,R9                                                    
          JNZ   FLIP                                                     
          BR    R14          
-*                                                                 
 EXIT     DS    0H                                                 
          LR    R2,R13          Save area to Freemain              
-         LA    R3,DSA_LEN      length to free                     
+         LA    R3,DSA_LEN      length to free 
+*            
+* End of Fib code
+*
+* Demonstration of OC4 error below using exit, since
+* no original R13 exists in savearea   
+*                                                           
          L     R13,4(,R13)     Get orginal R13                    
-*                                                                 
+*             
+*
+*                                                    
          STORAGE RELEASE,LENGTH=(R3),ADDR=(R2)                    
          LM    R14,R12,12(R13) Restore caller registers           
          XR    R15,R15         Always give a Zero                 
