@@ -5,6 +5,7 @@ import useThemeStore, { getContrastColor, darkenHex } from './ThemeStore';
 import { RegisterName, getCurrentLineIdx } from '../../src/IMachineState';
 import { DSinterface } from '../../src/ParserInterfaces';
 import Memory from '../../src/Memory';
+import { asciiToEbcdic, ebcdicToAscii } from '../../src/Ebcdic';
 
 const PANEL_BG = '#1E1E1E';
 const TABLE_HEADER_BG = '#252526';
@@ -554,7 +555,10 @@ function formatRegister(mode: ByteMode, value: bigint): string {
             let s = '';
             for (let shift = 24; shift >= 0; shift -= 8) {
                 const byte = Number((value >> BigInt(shift)) & 0xFFn);
-                s += (byte >= 32 && byte <= 126) ? String.fromCharCode(byte) : '.';
+                // Register bytes are just as much "virtual memory" as Memory's own bytes (e.g.
+                // after an L/IC load from it) - EBCDIC in storage, decoded to ASCII only here.
+                const ascii = ebcdicToAscii(byte);
+                s += (ascii >= 32 && ascii <= 126) ? String.fromCharCode(ascii) : '.';
             }
             return s;
         }
@@ -630,7 +634,7 @@ function RegisterCell(props: { index: number, mode: ByteMode }) {
         } else {
             value = 0;
             for (let i = 0; i < 4; i++) {
-                value = value * 256 + (i < raw.length ? raw.charCodeAt(i) : 0);
+                value = value * 256 + (i < raw.length ? asciiToEbcdic(raw.charCodeAt(i)) : 0);
             }
         }
 
@@ -732,8 +736,8 @@ function FieldsRow(props: { base: number, field: DSinterface, mem: Memory, mode:
         const base = props.base + props.field.offset;
         for (let i = 0; i < len; i++) {
             const byte = Number(props.mem.readByte(base + i));
-            if (byte === 0) break;
-            value += String.fromCharCode(byte);
+            if (byte === 0) break; // 0x00 is unchanged by the EBCDIC codec, so this still works as a terminator
+            value += String.fromCharCode(ebcdicToAscii(byte));
         }
     } else {
         return null;
@@ -846,7 +850,10 @@ function formatByte(mode: ByteMode, value: number): string {
         case 'hex': return value.toString(16).toUpperCase().padStart(2, '0');
         case 'dec': return value.toString(10).padStart(3, '0');
         case 'bin': return value.toString(2).padStart(8, '0');
-        case 'ascii': return (value >= 32 && value <= 126) ? String.fromCharCode(value) : '.';
+        case 'ascii': {
+            const ascii = ebcdicToAscii(value);
+            return (ascii >= 32 && ascii <= 126) ? String.fromCharCode(ascii) : '.';
+        }
     }
 }
 
@@ -1043,7 +1050,7 @@ function MemoryByteCell(props: { page: number, idx: number, value: number, mode:
             if (!/^[01]*$/.test(raw)) return;
             byteValue = raw.length ? parseInt(raw, 2) : 0;
         } else {
-            byteValue = raw.length ? raw.charCodeAt(0) : 0;
+            byteValue = raw.length ? asciiToEbcdic(raw.charCodeAt(0)) : 0;
         }
 
         setText(raw);

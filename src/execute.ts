@@ -2,6 +2,7 @@ import IMachineState, { nextRegister, RegisterName, RegisterNames } from "./IMac
 import * as vscode from 'vscode';
 import { Operand } from "./ParserInterfaces";
 import ALU, { ALUOp } from "./ALU";
+import { asciiToEbcdic, ebcdicToAscii } from "./Ebcdic";
 
 function baseDisplacement(machine: IMachineState, op: Operand) {
     let base = (op.baseReg === 'R0') ? 0 : Number(machine.registers[op.baseReg]);
@@ -62,7 +63,7 @@ export function execute(machine: IMachineState): boolean {
         if (op2.operandType === 'inline-const-str') {
             for (let i = 0; i < length; i++) {
                 let char = op2.constStr?.codePointAt(i) || 0;
-                machine.memory.writeByte(toAddr + i, char);
+                machine.memory.writeByte(toAddr + i, asciiToEbcdic(char));
             }
         } else {
              let fromAddr = baseDisplacement(machine, op2);
@@ -296,7 +297,7 @@ export function execute(machine: IMachineState): boolean {
             if (readbyte === 0n) {
                 break;
             }
-            savestring = savestring.concat(String.fromCharCode(Number(readbyte)));
+            savestring = savestring.concat(String.fromCharCode(ebcdicToAscii(Number(readbyte))));
             i++;
         }
         machine.wto += savestring + '\n';

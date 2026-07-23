@@ -4,6 +4,7 @@ import VsCodeApi from "./VsCodeApi";
 import { produce } from "immer";
 import _ from 'lodash';
 import Memory from '../../src/Memory';
+import { asciiToEbcdic } from '../../src/Ebcdic';
 import useBreakpointStore from "./BreakpointStore";
 
 export interface MachineStore {
@@ -166,7 +167,10 @@ const useMachineStore = create<MachineStore>((_set, get) => {
                 } else if (dstype === 'Character Length') {
                     if (raw.length > bytelength) return;
                     for (let i = 0; i < bytelength; i++) {
-                        mem.writeByte(address + i, i < raw.length ? raw.charCodeAt(i) : 0);
+                        // Virtual memory stores character data as EBCDIC (what HLASM/real
+                        // hardware actually uses) - only the typed ASCII character itself needs
+                        // converting; the zero-fill padding for unused trailing bytes is unchanged.
+                        mem.writeByte(address + i, i < raw.length ? asciiToEbcdic(raw.charCodeAt(i)) : 0);
                     }
                 } else {
                     return;
