@@ -175,6 +175,7 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
     //interpret function that pulls highlighted code and moves it to view/processing
     public interpret_code() {
         this.machineState.memory = new Memory();
+        this.machineState.psw = 0;
         this.interpret_dsect();
         let [codePlaintext, startLine] = highlighted_section();
         let preCodePlaintext = get_up_to_highlighted_code();

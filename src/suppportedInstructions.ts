@@ -196,6 +196,11 @@ export const supportedInstructions: InstructionSpec[] = [
         format: findFormat("SS-a"),
     },
     {
+        mnemonic: "CLC",
+        name: "Compare Logical(Character)",
+        format: findFormat("SS-a"),
+    },
+    {
         mnemonic: "STH",
         name: "Store Halfword(16)",
         format: findFormat("RX-a"),
