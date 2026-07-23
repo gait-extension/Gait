@@ -13,6 +13,20 @@ function lightenHex(hex: string, amount: number): string {
     return `#${((1 << 24) + (r << 16) + (g << 8) + b).toString(16).slice(1).toUpperCase()}`;
 }
 
+// Darker sibling of lightenHex - blends each channel toward black instead of white. Used where
+// something needs to read as "the accent color, but dimmed" against a background that might
+// itself already be the full-strength accent color (e.g. a breakpoint dot sitting on the
+// highlighted current line) - at full strength the two would be indistinguishable.
+export function darkenHex(hex: string, amount: number): string {
+    const num = parseInt(hex.replace('#', ''), 16);
+    const channel = (shift: number) => {
+        const c = (num >> shift) & 0xFF;
+        return Math.max(0, Math.round(c * (1 - amount)));
+    };
+    const r = channel(16), g = channel(8), b = channel(0);
+    return `#${((1 << 24) + (r << 16) + (g << 8) + b).toString(16).slice(1).toUpperCase()}`;
+}
+
 // Picks readable text color (near-black or white) for content sitting on top of a given
 // background color, via the standard perceived-brightness (YIQ) formula - used wherever the
 // accent itself is the background (e.g. the highlighted code line), so bright presets like

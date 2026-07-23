@@ -1,7 +1,7 @@
 import { ChangeEvent, Fragment, PointerEvent as ReactPointerEvent, ReactNode, RefObject, useEffect, useRef, useState } from 'react';
 import useMachineStore from './MachineStore';
 import useBreakpointStore from './BreakpointStore';
-import useThemeStore, { getContrastColor } from './ThemeStore';
+import useThemeStore, { getContrastColor, darkenHex } from './ThemeStore';
 import { RegisterName, getCurrentLineIdx } from '../../src/IMachineState';
 import { DSinterface } from '../../src/ParserInterfaces';
 import Memory from '../../src/Memory';
@@ -507,6 +507,10 @@ function CodeLineRow(props: { lineNum: number, text: string, highlighted: boolea
     // whichever of black/white actually contrasts with that specific color - a bright preset
     // (yellow, white) would make plain white text illegible otherwise.
     const highlightedTextColor = getContrastColor(props.accentColor);
+    // The breakpoint dot needs to read as "set" even when this line is also the highlighted
+    // current line (whose background is the full accent color) - a dot in that same full
+    // strength color would disappear into it, so it's always dimmed rather than full strength.
+    const dotColor = darkenHex(props.accentColor, 0.4);
     return (
         <div ref={props.rowRef} style={{ display: 'flex', width: '100%', boxSizing: 'border-box', gap: 11, padding: '0 8px', background: props.highlighted ? props.accentColor : 'transparent' }}>
             <div
@@ -519,7 +523,7 @@ function CodeLineRow(props: { lineNum: number, text: string, highlighted: boolea
                     height: 7,
                     flexShrink: 0,
                     borderRadius: '50%',
-                    background: props.hasBreakpoint ? props.accentColor : 'transparent',
+                    background: props.hasBreakpoint ? dotColor : 'transparent',
                 }}/>
                 <div style={{ flex: 1, color: props.highlighted ? highlightedTextColor : DIM, fontFamily: MONO, fontSize: 12, lineHeight: '22px', textAlign: 'right' }}>
                     {props.lineNum}
