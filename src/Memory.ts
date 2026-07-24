@@ -6,6 +6,11 @@ export default class Memory {
     memory: IMemoryBank;
     nextAddress: number = 0x18E00000;
     increment: number   = 0x00100000;
+    // Absolute addresses written by the most recent instruction - tracks WRITES, not value
+    // changes, so e.g. `LA R4,10` when R4 is already 10 (or an STC that happens to write back
+    // the same byte) still shows up as touched. AsmViewProvider clears this before each
+    // instruction and reads it back out afterward to report to the webview.
+    touched: Set<number> = new Set();
 
     constructor() {
         this.memory = {};
@@ -82,6 +87,7 @@ export default class Memory {
             }
 
             this.memory[block][offset] = Number(byte);
+            this.touched.add(address + i);
             value = value >> 8n;
         }
     }

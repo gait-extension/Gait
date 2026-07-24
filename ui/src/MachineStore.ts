@@ -18,7 +18,16 @@ export interface MachineStore {
     // zustand something they DO track, forcing the notification/re-render that setMem needs,
     // without allocating a whole new Memory instance on every keystroke.
     memoryTick: number;
-    updateFromExtension: (machine: IMachineState) => void;
+    // Registers/memory addresses WRITTEN by the most recently executed instruction, as reported
+    // by the extension (see AsmViewProvider's touchedRegisters/Memory.touched) - drives the
+    // "what just changed" highlight in the Registers/Memory/Fields panels. This tracks writes,
+    // not value differences, so e.g. `LA R4,10` when R4 is already 10 still highlights it.
+    // Replaced wholesale on every instruction (not accumulated), so only the previous
+    // instruction's writes stay lit, matching "until the next instruction executes". Addresses
+    // are absolute (page + byte offset), matching how Memory.decompose reconstructs them.
+    changedRegisters: Set<RegisterName>;
+    changedAddresses: Set<number>;
+    updateFromExtension: (machine: IMachineState, touchedRegisters: RegisterName[], touchedAddresses: number[]) => void;
     stopFromExtension: (machine: IMachineState) => void;
     updateRegister: (reg: number, value: number) => void;
     stopInterpreter: () => void;
@@ -58,6 +67,8 @@ const useMachineStore = create<MachineStore>((_set, get) => {
         loaded: false,
         running: false,
         memoryTick: 0,
+        changedRegisters: new Set(),
+        changedAddresses: new Set(),
         machine: {
             psw: 0,
             rawCode: '',
@@ -89,7 +100,12 @@ const useMachineStore = create<MachineStore>((_set, get) => {
             state.machine.registers[register] = BigInt(value);
         }),
 
-        updateFromExtension: setter((state, newMachine) => {
+        updateFromExtension: setter((state, newMachine, touchedRegisters, touchedAddresses) => {
+            // The extension is authoritative here (see AsmViewProvider.trackRegisterWrites /
+            // Memory.touched) - it already resets these to empty on a fresh load or Clear, so
+            // there's no need to re-derive anything from comparing old vs. new state here.
+            state.changedRegisters = new Set(touchedRegisters);
+            state.changedAddresses = new Set(touchedAddresses);
             state.loaded = true;
             state.machine = newMachine;
         }),

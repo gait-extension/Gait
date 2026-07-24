@@ -600,7 +600,8 @@ function RegistersPanel() {
 
 function RegisterCell(props: { index: number, mode: ByteMode }) {
     const label = `R${props.index}` as RegisterName;
-    const { machine, updateRegister } = useMachineStore();
+    const { machine, updateRegister, changedRegisters } = useMachineStore();
+    const { accentColor } = useThemeStore();
 
     const storedValue = formatRegister(props.mode, machine.registers[label]);
     const [text, setText] = useState(storedValue);
@@ -642,8 +643,10 @@ function RegisterCell(props: { index: number, mode: ByteMode }) {
         updateRegister(props.index, value);
     };
 
+    const changed = changedRegisters.has(label);
+
     return (
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, minWidth: 0, background: PANEL_BG, border: BORDER, padding: '6px 10px', boxSizing: 'border-box' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, minWidth: 0, background: changed ? darkenHex(accentColor, 0.4) : PANEL_BG, border: BORDER, padding: '6px 10px', boxSizing: 'border-box' }}>
             <label htmlFor={label} style={{ flexShrink: 0, color: TEXT, fontFamily: MONO, fontSize: 12 }}>{label}</label>
             <input
                 id={label}
@@ -724,23 +727,33 @@ function formatFieldNumber(mode: ByteMode, raw: bigint, bits: number): string {
 }
 
 function FieldsRow(props: { base: number, field: DSinterface, mem: Memory, mode: ByteMode }) {
+    const { changedAddresses } = useMachineStore();
+    const { accentColor } = useThemeStore();
     let value = '';
     const type = props.field.DStype;
+    const fieldAddress = props.base + props.field.offset;
+    const fieldBytelength = type === 'Fullword' ? 4 : type === 'Halfword' ? 2 : props.field.bytelength;
 
     if (type === 'Fullword') {
-        value = formatFieldNumber(props.mode, props.mem.readFullword(props.base + props.field.offset), 32);
+        value = formatFieldNumber(props.mode, props.mem.readFullword(fieldAddress), 32);
     } else if (type === 'Halfword') {
-        value = formatFieldNumber(props.mode, props.mem.readHalfword(props.base + props.field.offset), 16);
+        value = formatFieldNumber(props.mode, props.mem.readHalfword(fieldAddress), 16);
     } else if (type === 'Character Length') {
         const len = props.field.bytelength;
-        const base = props.base + props.field.offset;
         for (let i = 0; i < len; i++) {
-            const byte = Number(props.mem.readByte(base + i));
+            const byte = Number(props.mem.readByte(fieldAddress + i));
             if (byte === 0) break; // 0x00 is unchanged by the EBCDIC codec, so this still works as a terminator
             value += String.fromCharCode(ebcdicToAscii(byte));
         }
     } else {
         return null;
+    }
+
+    // Highlight this field's value if ANY byte backing it changed on the last instruction -
+    // matches the granularity Memory highlights at (per-byte), just rolled up to the field level.
+    let changed = false;
+    for (let i = 0; i < fieldBytelength; i++) {
+        if (changedAddresses.has(fieldAddress + i)) { changed = true; break; }
     }
 
     let offsetDisplay: ReactNode;
@@ -754,7 +767,7 @@ function FieldsRow(props: { base: number, field: DSinterface, mem: Memory, mode:
             <td style={{ color: TEXT, fontFamily: MONO, fontSize: 12, padding: '4px 8px', border: BORDER }}>{props.field.DStype}</td>
             <td style={{ color: TEXT, fontFamily: MONO, fontSize: 12, padding: '4px 8px', border: BORDER }}>{props.field.bytelength ?? 'N/A'}</td>
             <td style={{ color: TEXT, fontFamily: MONO, fontSize: 12, padding: '4px 8px', border: BORDER }}>{offsetDisplay}</td>
-            <td style={{ padding: 2, border: BORDER, boxSizing: 'border-box' }}>
+            <td style={{ padding: 2, border: BORDER, boxSizing: 'border-box', background: changed ? darkenHex(accentColor, 0.4) : undefined }}>
                 <FieldsValueCell address={props.base + props.field.offset} dstype={type} bytelength={props.field.bytelength} value={value} mode={props.mode}/>
             </td>
         </tr>
@@ -890,7 +903,8 @@ const MEMORY_ROW_STEPS = [32, 16, 8, 4, 2] as const;
 const MEMORY_ROW_MIN_WIDTH: Record<number, number> = { 2: 115, 4: 165, 8: 255, 16: 440, 32: 810 };
 
 function MemoryPanel(props: { onHeaderMinWidthChange?: (width: number) => void }) {
-    const { machine } = useMachineStore();
+    const { machine, changedAddresses } = useMachineStore();
+    const { accentColor } = useThemeStore();
     const memory = machine.memory.memory;
     const addresses = Object.keys(memory);
     const [page, setPage] = useState<string>('');
@@ -1000,11 +1014,15 @@ function MemoryPanel(props: { onHeaderMinWidthChange?: (width: number) => void }
                                                 <th style={{ textAlign: 'left', color: 'white', fontFamily: MONO, fontSize: 12, fontWeight: 400, padding: '4px 8px', border: BORDER, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                                                     0x{addr.toString(16).toUpperCase()}
                                                 </th>
-                                                {row.map((val, col) => (
-                                                    <td key={col} style={{ padding: 2, border: BORDER, borderRight: byteGroupBorder(col), boxSizing: 'border-box' }}>
-                                                        <MemoryByteCell page={Number(activePage)} idx={i * bytesPerRow + col} value={val} mode={mode}/>
-                                                    </td>
-                                                ))}
+                                                {row.map((val, col) => {
+                                                    const idx = i * bytesPerRow + col;
+                                                    const changed = changedAddresses.has(Number(activePage) + idx);
+                                                    return (
+                                                        <td key={col} style={{ padding: 2, border: BORDER, borderRight: byteGroupBorder(col), boxSizing: 'border-box', background: changed ? darkenHex(accentColor, 0.4) : undefined }}>
+                                                            <MemoryByteCell page={Number(activePage)} idx={idx} value={val} mode={mode}/>
+                                                        </td>
+                                                    );
+                                                })}
                                             </tr>
                                         );
                                     })}

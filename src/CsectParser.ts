@@ -9,6 +9,7 @@ import {    //Import the objects from ParserInterfaces
     UsingEntry
 } from '././ParserInterfaces';
 import IMachineState, { RegisterName } from './IMachineState'; //Import the registers and their names.
+import { asciiToEbcdic } from './Ebcdic';
 
 export function csectParser(preCode: string[], codeSegment: string[], machineState: IMachineState){
     let inError = 0;
@@ -275,7 +276,9 @@ function parseOperand(operand: string, machine: IMachineState, curUsings: UsingE
         info.length = parseInt(operand1.groups?.length ?? '0', 10);
         if (operand1.groups?.char) {
             console.log('Interpreting as char');
-            info.immediate = operand1.groups.char.codePointAt(0)!;
+            // C'x' is a character constant like =C'...' - needs its EBCDIC value, not ASCII,
+            // since e.g. `AHI R6,C'0'` results get stored to memory and later read back as EBCDIC.
+            info.immediate = asciiToEbcdic(operand1.groups.char.codePointAt(0)!);
         } else {
             console.log('as integer');
             info.immediate = parseInt(operand1.groups?.immediate ?? '0', 10);

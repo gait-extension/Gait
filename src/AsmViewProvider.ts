@@ -1,5 +1,5 @@
 import * as vscode from 'vscode';
-import IMachineState, { deserializeMachine, serializeMachine, getCurrentLineIdx } from './IMachineState';
+import IMachineState, { deserializeMachine, serializeMachine, getCurrentLineIdx, RegisterName } from './IMachineState';
 import { dsect_parser } from './DsectParser';
 import Memory from './Memory';
 import { csectParser } from './CsectParser';
@@ -22,12 +22,32 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
     // execute() runs far faster than that round trip and would otherwise blow straight past
     // wherever the breakpoint was by the time a stop request came back.
     private breakpoints: Set<number>;
+    // Registers WRITTEN by the most recently executed instruction, regardless of whether the
+    // value actually ended up different (e.g. `LA R4,10` when R4 is already 10 still counts) -
+    // reset before each instruction, populated via the Proxy set up in trackRegisterWrites, and
+    // reported to the webview alongside the regular state update so it can highlight them.
+    private touchedRegisters: Set<RegisterName>;
 
-
+    // Wraps machine.registers in a Proxy that records every write into touchedRegisters. Must be
+    // re-applied any time this.machineState.registers is replaced outright (deserializeMachine
+    // hands back a brand new plain object each time), since the Proxy only covers the specific
+    // object instance it wraps.
+    private trackRegisterWrites() {
+        const target = this.machineState.registers;
+        const tracked = this.touchedRegisters;
+        this.machineState.registers = new Proxy(target, {
+            set(obj, prop, value) {
+                tracked.add(prop as RegisterName);
+                (obj as any)[prop] = value;
+                return true;
+            }
+        });
+    }
 
     constructor(private readonly _extensionUri: vscode.Uri) {
         this.running = false;
         this.loaded = false;
+        this.touchedRegisters = new Set();
         this.breakpoints = new Set();
         this.machineState = {
             registers: {
@@ -104,12 +124,14 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
 				case 'run-interpreter':
 					{
                         this.machineState = deserializeMachine(data.machineState);
+                        this.trackRegisterWrites();
                         this.runInterpreter();
 						break;
 					}
                 case 'run-interpreter-sbs':
                     {
                         this.machineState = deserializeMachine(data.machineState);
+                        this.trackRegisterWrites();
                         this.runInterpreterSBS();
                         break;
                     }
@@ -153,6 +175,14 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
 
                         this.machineState.dsectParsed.splice(0, this.machineState.dsectParsed.length); //Clear the allocated labeles within the DSECT.
 
+                        // Reset AFTER the zeroing above, not before - those assignments go through
+                        // the same registers Proxy that tracks real writes, so resetting first
+                        // would just have every register end up marked "touched" again. Clearing
+                        // in place (not reassigning) matters here - trackRegisterWrites' Proxy
+                        // closes over this exact Set instance, so a reassignment would leave the
+                        // Proxy writing into an orphaned old Set forever.
+                        this.touchedRegisters.clear();
+
                         this.clearFunc(); //Call the function clearFunc to update the UI.
                         
                         break;
@@ -186,6 +216,12 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
         } catch (e) {
             this.displayError(e as Error);
         }
+        // Reset AFTER csectParser, not before - USING lines in the pre-code can write a base
+        // register as a side effect of resolving a DSECT offset, which would otherwise show up
+        // as "touched" on load even though no instruction has executed yet. Clearing in place
+        // (not reassigning) so trackRegisterWrites' Proxy - which closes over this exact Set
+        // instance - keeps writing into the same object future reads will see.
+        this.touchedRegisters.clear();
         console.log(this.machineState);
         this.updateUI();
         console.log(codePlaintext);
@@ -203,6 +239,8 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
 
         while (this.running && ranInstruction) {
             let wtoLen = this.machineState.wto.length;
+            this.touchedRegisters.clear();
+            this.machineState.memory.touched.clear();
 
             try {
                 ranInstruction = execute(this.machineState);
@@ -246,6 +284,9 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
 
     //runner for when step button pressed
     public runInterpreterSBS() {
+        this.touchedRegisters.clear();
+        this.machineState.memory.touched.clear();
+
         //The two code lines below execute instructions
         try {
             let ranInstruction = execute(this.machineState);
@@ -253,8 +294,8 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
         } catch (e) {
             this.displayError(e as Error);
         }
-        
-        
+
+
 
         // Once done, this updates the UI
         this._view?.show?.(true);
@@ -265,7 +306,15 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
         //update react frontend
         this.loaded = true;
         let state = serializeMachine(this.machineState);
-        this._view?.webview.postMessage({ type: 'vm-run-update', machineState: state});
+        this._view?.webview.postMessage({
+            type: 'vm-run-update',
+            machineState: state,
+            // What the most recently executed instruction actually WROTE to, regardless of
+            // whether the value ended up different - lets the webview highlight e.g. `LA R4,10`
+            // reloading a register that already held 10.
+            touchedRegisters: Array.from(this.touchedRegisters),
+            touchedAddresses: Array.from(this.machineState.memory.touched),
+        });
     }
 
     public displayError(e: Error) {
