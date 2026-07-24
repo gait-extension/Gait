@@ -843,12 +843,16 @@ function FieldsValueCell(props: { address: number, dstype: string, bytelength: n
     );
 }
 
+// Shared with the memory-gap spacer below, so the fullword divider reads as one continuous
+// marker flanking the gap on both sides rather than just trailing off on its left edge.
+const FULLWORD_BORDER = '2px solid #6b6b6b';
+
 // Each memory row is 16 bytes starting at a 4-byte-aligned address (DSECTs are always
 // allocated on 4-byte boundaries - see Memory.allocateMemory), so a byte's column index
 // within its row lines up exactly with true fullword/halfword alignment. This marks the
 // right edge of every halfword (2 bytes) and, more prominently, every fullword (4 bytes).
 function byteGroupBorder(col: number): string {
-    if (col % 4 === 3) return '2px solid #6b6b6b';
+    if (col % 4 === 3) return FULLWORD_BORDER;
     if (col % 2 === 1) return '1px solid #8a8a8a';
     return BORDER;
 }
@@ -900,7 +904,35 @@ function ByteModeToggle(props: { mode: ByteMode, onChange: (mode: ByteMode) => v
 // column, so each step keeps roughly the same per-column width as the others.
 const MEMORY_ADDRESS_COL_WIDTH = 70;
 const MEMORY_ROW_STEPS = [32, 16, 8, 4, 2] as const;
-const MEMORY_ROW_MIN_WIDTH: Record<number, number> = { 2: 115, 4: 165, 8: 255, 16: 440, 32: 810 };
+// Width of the blank spacer column dropped in after every completed fullword (except the last
+// one in a row), approximating the look of a classic hex-dump listing.
+const MEMORY_GROUP_GAP = 8;
+// How many such gaps a row of this many bytes needs - one after every 4 bytes except the final
+// group, which butts up against the row's own edge with nothing to separate from.
+function fullwordGapsInRow(bytesPerRow: number): number {
+    return Math.floor((bytesPerRow - 1) / 4);
+}
+
+// Splits a row into its fullword-sized (or smaller, for the last partial one) groups - e.g. 16
+// bytes -> [4, 4, 4, 4], 2 bytes -> [2]. Used to build the header row with the same per-group +
+// spacer structure as the body: table-layout:fixed only reads column widths from a table's FIRST
+// row, so a single header cell spanning every column (spacers included) would have no way to
+// tell the browser the spacer columns should be narrow - each needs its own <th> with an actual
+// width, sized the same way the body's spacer <td>s are.
+function memoryColumnGroups(bytesPerRow: number): number[] {
+    const groups: number[] = [];
+    for (let remaining = bytesPerRow; remaining > 0; remaining -= 4) {
+        groups.push(Math.min(4, remaining));
+    }
+    return groups;
+}
+const MEMORY_ROW_MIN_WIDTH: Record<number, number> = {
+    2: 115 + fullwordGapsInRow(2) * MEMORY_GROUP_GAP,
+    4: 165 + fullwordGapsInRow(4) * MEMORY_GROUP_GAP,
+    8: 255 + fullwordGapsInRow(8) * MEMORY_GROUP_GAP,
+    16: 440 + fullwordGapsInRow(16) * MEMORY_GROUP_GAP,
+    32: 810 + fullwordGapsInRow(32) * MEMORY_GROUP_GAP,
+};
 
 function MemoryPanel(props: { onHeaderMinWidthChange?: (width: number) => void }) {
     const { machine, changedAddresses } = useMachineStore();
@@ -1005,7 +1037,17 @@ function MemoryPanel(props: { onHeaderMinWidthChange?: (width: number) => void }
                                 <tbody>
                                     <tr>
                                         <th style={{ width: MEMORY_ADDRESS_COL_WIDTH, textAlign: 'left', color: 'white', fontFamily: UI_FONT, fontSize: 12, fontWeight: 700, padding: '4px 8px', background: TABLE_HEADER_BG, border: BORDER }}>Address</th>
-                                        <th colSpan={bytesPerRow} style={{ textAlign: 'left', color: 'white', fontFamily: UI_FONT, fontSize: 12, fontWeight: 700, padding: '4px 8px', background: TABLE_HEADER_BG, border: BORDER, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>Content</th>
+                                        {memoryColumnGroups(bytesPerRow).map((groupSize, gi, groups) => (
+                                            <Fragment key={gi}>
+                                                <th colSpan={groupSize} style={{ textAlign: 'left', color: 'white', fontFamily: UI_FONT, fontSize: 12, fontWeight: 700, padding: '4px 8px', background: TABLE_HEADER_BG, border: BORDER, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                                    {gi === 0 ? 'Content' : null}
+                                                </th>
+                                                {/* Plain border here, not the flanking FULLWORD_BORDER the body spacer gets below -
+                                                    with border-collapse, that thicker border rendered inconsistently against this
+                                                    empty header cell's different height, sticking up above the header bar. */}
+                                                {gi < groups.length - 1 && <th style={{ width: MEMORY_GROUP_GAP, padding: 0, background: TABLE_HEADER_BG, border: BORDER }}/>}
+                                            </Fragment>
+                                        ))}
                                     </tr>
                                     {rows.map((row, i) => {
                                         const addr = parseInt(activePage, 10) + bytesPerRow * i;
@@ -1017,10 +1059,17 @@ function MemoryPanel(props: { onHeaderMinWidthChange?: (width: number) => void }
                                                 {row.map((val, col) => {
                                                     const idx = i * bytesPerRow + col;
                                                     const changed = changedAddresses.has(Number(activePage) + idx);
+                                                    // A blank spacer column after every completed fullword (except the
+                                                    // row's last one, which has nothing after it to separate from)
+                                                    // approximates the gaps in a classic hex-dump listing.
+                                                    const endsFullword = col % 4 === 3 && col !== row.length - 1;
                                                     return (
-                                                        <td key={col} style={{ padding: 2, border: BORDER, borderRight: byteGroupBorder(col), boxSizing: 'border-box', background: changed ? darkenHex(accentColor, 0.4) : undefined }}>
-                                                            <MemoryByteCell page={Number(activePage)} idx={idx} value={val} mode={mode}/>
-                                                        </td>
+                                                        <Fragment key={col}>
+                                                            <td style={{ padding: 2, border: BORDER, borderRight: byteGroupBorder(col), boxSizing: 'border-box', background: changed ? darkenHex(accentColor, 0.4) : undefined }}>
+                                                                <MemoryByteCell page={Number(activePage)} idx={idx} value={val} mode={mode}/>
+                                                            </td>
+                                                            {endsFullword && <td style={{ width: MEMORY_GROUP_GAP, padding: 0, border: 'none', borderRight: FULLWORD_BORDER }}/>}
+                                                        </Fragment>
                                                     );
                                                 })}
                                             </tr>
