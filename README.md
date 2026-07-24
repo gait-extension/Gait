@@ -97,6 +97,20 @@ Second Hackathon Release
 
 ### 1.1.1
 
-7/14 Pre-Release Build 2! With a lot of small bug fixes and smaller file size
+7/14 Pre-Release Build 2! With a lot of small bug fixes and smaller file size.
+New Features: 
+-UI Overhaul
+-Resizing of each of the panel elements using a draggable divider
+-Proper scaling at all sizes, as well as a lot of size handling functions
+-Dynamic resizing of memory and register views, which both allow more horizontal elements at wider screen sizes
+-WTO notification dot
+-Memory, registers, and field values now all accept inputs and update immediately in memory
+-Toggle buttons and functionality for char, decimal, and binary views for memory, registers and field views
+-Code view now scrolls to PSW location on jump or instruction execution
+-Added accent color switching button with default colors that match the ISPF colors
+-Added tutorial button, which gives an explanation of each function in the UI
+-Added breakpoints
+-Memory change highlighting
+-Storage now uses EBCDIC instead of ASCII
 
 ---
