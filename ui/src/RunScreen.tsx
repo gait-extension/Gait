@@ -1293,13 +1293,18 @@ function TutorialOverlay(props: { stepIndex: number, onNext: () => void, onPrev:
 }
 
 function TourButton(props: { label: string, onClick: () => void, accent?: boolean }) {
-    const { accentColor, accentTextColor } = useThemeStore();
+    const { accentColor } = useThemeStore();
+    // accentTextColor is just a lightened variant of the accent, meant for text ON a dark
+    // background (like the PSW badge) - not contrast-checked against the accent color itself,
+    // which is what this button's own background is when `accent` is set. getContrastColor picks
+    // whichever of black/white actually reads against that specific color instead.
+    const onAccentTextColor = getContrastColor(accentColor);
     return (
         <button
             onClick={props.onClick}
             style={{
                 background: props.accent ? accentColor : 'transparent',
-                color: props.accent ? accentTextColor : TEXT,
+                color: props.accent ? onAccentTextColor : TEXT,
                 border: props.accent ? `1px solid ${accentColor}` : BORDER,
                 borderRadius: 4,
                 padding: '4px 10px',
