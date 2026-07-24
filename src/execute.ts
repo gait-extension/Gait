@@ -324,7 +324,7 @@ export function execute(machine: IMachineState): boolean {
 
     } else if (instr === "AR") {
         let temp1 = machine.registers[op1.baseReg];
-        let temp2 = machine.registers[op1.baseReg];
+        let temp2 = machine.registers[op2.baseReg];
 
         // Perform addition (R1 = R1 + R2)
         machine.registers[op1.baseReg] = alu.doOperation(ALUOp.ADD, temp1, temp2);

@@ -216,6 +216,11 @@ export const supportedInstructions: InstructionSpec[] = [
         format: findFormat("RR"),
     },
     {
+        mnemonic: "CLR",
+        name: "Compare Logical Register(32)",
+        format: findFormat("RR"),
+    },
+    {
         mnemonic: "BR",
         name: "Branch(32)",
         format: findFormat("My-Branch"),
@@ -229,6 +234,31 @@ export const supportedInstructions: InstructionSpec[] = [
         mnemonic: "BAS",
         name: "Branch and Save(32)",
         format: findFormat("RX-a"),
+    },
+    {
+        mnemonic: "BASR",
+        name: "Branch and Save Register",
+        format: findFormat("RR"),
+    },
+    {
+        mnemonic: "BAL",
+        name: "Branch and Link",
+        format: findFormat("RX-a"),
+    },
+    {
+        mnemonic: "BC",
+        name: "Branch on Condition",
+        format: findFormat("RX-b"),
+    },
+    {
+        mnemonic: "BCR",
+        name: "Branch on Condition Register",
+        format: findFormat("RR"),
+    },
+    {
+        mnemonic: "BCTR",
+        name: "Branch on Count Register",
+        format: findFormat("RR"),
     },
     {
         mnemonic: "JZ",
@@ -248,6 +278,11 @@ export const supportedInstructions: InstructionSpec[] = [
     {
         mnemonic: "XR",
         name: "Exclusive OR(32)",
+        format: findFormat("RR"),
+    },
+    {
+        mnemonic: "OR",
+        name: "OR Register(32)",
         format: findFormat("RR"),
     },
     {
@@ -276,6 +311,11 @@ export const supportedInstructions: InstructionSpec[] = [
         format: findFormat("RRE"),
     },
     {
+        mnemonic: "CLGR",
+        name: "Compare Logical (64 Bit-Registers)",
+        format: findFormat("RRE"),
+    },
+    {
         mnemonic: "NGR",
         name: "AND Register (64 Bit-Registers)",
         format: findFormat("RRE"),
@@ -298,6 +338,11 @@ export const supportedInstructions: InstructionSpec[] = [
     {
         mnemonic: "SR",
         name: "Subtract Register",
+        format: findFormat("RR"),
+    },
+    {
+        mnemonic: "SLR",
+        name: "Subtract Logical Register(32)",
         format: findFormat("RR"),
     },
     {
