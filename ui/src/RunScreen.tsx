@@ -665,7 +665,7 @@ const FIELDS_MODES: readonly ByteMode[] = ['hex', 'dec', 'bin'];
 
 function FieldsPanel() {
     const { machine } = useMachineStore();
-    const [tab, setTab] = useState<'JSON' | 'FIELDS'>('FIELDS');
+    const [tab, setTab] = useState<'JSON' | 'FIELDS' | 'EQUATES'>('FIELDS');
     const [mode, setMode] = useState<ByteMode>('hex');
 
     return (
@@ -673,6 +673,7 @@ function FieldsPanel() {
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', rowGap: 6, padding: '6px 8px', background: PANEL_BG, borderBottom: BORDER, flexShrink: 0 }}>
                 <div style={{ display: 'flex', gap: 16 }}>
                     <TabButton label="Fields" active={tab === 'FIELDS'} onClick={() => setTab('FIELDS')}/>
+                    <TabButton label="Equates" active={tab === 'EQUATES'} onClick={() => setTab('EQUATES')}/>
                     <TabButton label="JSON" active={tab === 'JSON'} onClick={() => setTab('JSON')}/>
                 </div>
                 {tab === 'FIELDS' && <ByteModeToggle mode={mode} onChange={setMode} modes={FIELDS_MODES}/>}
@@ -680,10 +681,41 @@ function FieldsPanel() {
             <PanelBody>
                 {tab === 'JSON'
                     ? <pre style={{ margin: 0, color: 'white', fontFamily: MONO, fontSize: 12, whiteSpace: 'pre-wrap' }}>{JSON.stringify(machine.dsectParsed, null, 2)}</pre>
+                    : tab === 'EQUATES'
+                    ? <EquatesTable/>
                     : <FieldsTable mode={mode}/>
                 }
             </PanelBody>
         </PanelFrame>
+    );
+}
+
+// Symbol table built from `NAME EQU <number>` lines (see CsectParser's buildEquates) - shown
+// mainly so users relying on register equates (`R1 EQU 1`, required now that a bare "R1" doesn't
+// resolve to a register on its own) can confirm what actually got picked up.
+function EquatesTable() {
+    const { machine } = useMachineStore();
+    const entries = Object.entries(machine.equates).sort(([nameA, a], [nameB, b]) => a - b || nameA.localeCompare(nameB));
+
+    if (entries.length === 0) {
+        return <EmptyState text="No equates found"/>;
+    }
+
+    return (
+        <table style={{ width: '100%', borderCollapse: 'collapse' }}>
+            <tbody>
+                <tr>
+                    <TableHeaderCell text="Name"/>
+                    <TableHeaderCell text="Value"/>
+                </tr>
+                {entries.map(([name, value]) => (
+                    <tr key={name}>
+                        <td style={{ color: TEXT, fontFamily: MONO, fontSize: 12, padding: '4px 8px', border: BORDER }}>{name}</td>
+                        <td style={{ color: TEXT, fontFamily: MONO, fontSize: 12, padding: '4px 8px', border: BORDER }}>{value}</td>
+                    </tr>
+                ))}
+            </tbody>
+        </table>
     );
 }
 

@@ -79,6 +79,7 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
             DClist: [],
             LogoUri: "",
             hiStart: 0,
+            equates: {},
         };
     }
 
@@ -174,6 +175,8 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
                         this.machineState.parsedCode.splice(0, this.machineState.parsedCode.length); //Clear the allocated instructions within the CSECT.
 
                         this.machineState.dsectParsed.splice(0, this.machineState.dsectParsed.length); //Clear the allocated labeles within the DSECT.
+
+                        this.machineState.equates = {};    //Clear the equate symbol table.
 
                         // Reset AFTER the zeroing above, not before - those assignments go through
                         // the same registers Proxy that tracks real writes, so resetting first

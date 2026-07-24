@@ -11,12 +11,58 @@ import {    //Import the objects from ParserInterfaces
 import IMachineState, { RegisterName } from './IMachineState'; //Import the registers and their names.
 import { asciiToEbcdic } from './Ebcdic';
 
+// Resolves a register operand TOKEN to its numeric index (0-15) the way real HLASM determines a
+// register: a plain decimal number (`2`), or a name EQU'd to one (`R1 EQU 1`, then `R1`). There is
+// deliberately no special case for a literal `R<n>` form - "R1" is just a symbol like any other,
+// and only resolves to a register if something actually equated it to one. Returns null if the
+// token doesn't resolve to a valid register at all.
+function resolveRegisterToken(token: string, equates: Map<string, number>): number | null {
+    if (/^\d+$/.test(token)) {
+        const n = parseInt(token, 10);
+        if (n >= 0 && n <= 15) return n;
+    }
+    if (equates.has(token)) {
+        const n = equates.get(token)!;
+        if (Number.isInteger(n) && n >= 0 && n <= 15) return n;
+    }
+    return null;
+}
+
+// Scans for simple `NAME EQU <number>` lines (the form register aliases use, e.g. `R1 EQU 1`) to
+// build a symbol table of names to their equated numeric value. Doesn't attempt to evaluate more
+// involved EQU expressions (like `LEN EQU *-DSA`) - those aren't register aliases, and this table
+// is only ever consulted when an operand needs to resolve to a register number.
+function buildEquates(lines: string[]): Map<string, number> {
+    const equates = new Map<string, number>();
+    const equRegex = /^(?<name>\S+)\s+EQU\s+(?<value>\d+)\b/;
+    for (const line of lines) {
+        if (line[0] === '*') continue;
+        const match = line.match(equRegex);
+        if (match?.groups) {
+            equates.set(match.groups.name, parseInt(match.groups.value, 10));
+        }
+    }
+    return equates;
+}
+
+// Thin wrapper around resolveRegisterToken that hands back the `R<n>` form the rest of the
+// interpreter already works with, used by the USING/DROP handling below (which - unlike normal
+// instruction operands - resolves its register directly rather than through parseOperand).
+function registerTokenToName(token: string, equates: Map<string, number>): RegisterName | null {
+    const n = resolveRegisterToken(token, equates);
+    return n === null ? null : (`R${n}` as RegisterName);
+}
+
 export function csectParser(preCode: string[], codeSegment: string[], machineState: IMachineState){
     let inError = 0;
     let errorLine = 0;
     let parsedCodeLines: Instruction[] = [];
     let curUsings: UsingEntry[] = [];
     let csectsFound: string[] = [];
+    // Real HLASM sees the whole program before generating code, so a register equate is typically
+    // declared once at the top (in what ends up as preCode once the user highlights just the
+    // executable body) and used throughout - scan both halves before parsing any operands.
+    let equates = buildEquates([...preCode, ...codeSegment]);
     let codeLineRegex = /^(?<label>\S+)?\s+(?<instr>\w+)\s+(?<op1>(?:R\d+|\d+\(\d+,R\d+\)|TEXT=\w+|\w+|\*))(?:,(?<op2>(?:R\d+|\d+(?:\(R\d+\))|=?C['"][^'"]+['"]|=?X'[0-9A-F]+'|=?B'[01]+'|=?F'\d+'|\w+)))?/;
     for(let j = 0; j < preCode.length;j++){
         // Loop through code prior to selection to build USING list for highlighted code section
@@ -50,25 +96,35 @@ export function csectParser(preCode: string[], codeSegment: string[], machineSta
             continue;
         }
         if(parsedGroups.instr === 'USING'){
+            let usingReg = registerTokenToName(parsedGroups.op2, equates);
+            if (usingReg === null) {
+                inError = 1;
+                errorLine = j+1;
+                showError(new Error(`Line ${errorLine}: '${parsedGroups.op2}' is not a valid register.`));
+                continue;
+            }
             // Add this USING to the USING list
-            let rc = addUsing(curUsings, parsedGroups.op1, parsedGroups.op2 as RegisterName, csectsFound);
+            let rc = addUsing(curUsings, parsedGroups.op1, usingReg, csectsFound);
             if(rc === 1){
                 //It is a CSECT name, continue
                 continue;
             }
             // Should this loadDSECTOffset be removed in future, and require a user to do the LA for it, or do we already do that???
-            rc = loadDSECTOffset(parsedGroups.op1, parsedGroups.op2 as RegisterName, machineState);
+            rc = loadDSECTOffset(parsedGroups.op1, usingReg, machineState);
             if(rc === 1){
                 // Store current line in register
-                machineState.registers[parsedGroups.op2 as RegisterName] = BigInt(j);
-                
+                machineState.registers[usingReg] = BigInt(j);
+
             } else if (rc === -1){
                 inError = 1;
                 errorLine = j+1;
                 showError(new Error(`Line ${errorLine}: No Parsed DSECT ${parsedGroups.op1} found`));
             }
         } else if (parsedGroups.instr === 'DROP') {
-            dropUsing(curUsings, parsedGroups.op1 as RegisterName);
+            let dropReg = registerTokenToName(parsedGroups.op1, equates);
+            if (dropReg !== null) {
+                dropUsing(curUsings, dropReg);
+            }
         }
     }
     for(let i = 0; i < codeSegment.length;i++){
@@ -97,12 +153,19 @@ export function csectParser(preCode: string[], codeSegment: string[], machineSta
             csectsFound.push(parsedGroups.op1);
             continue;
         } else if (parsedGroups.instr === 'USING') {
-            let rc = addUsing(curUsings, parsedGroups.op1, parsedGroups.op2 as RegisterName, csectsFound);
+            let usingReg = registerTokenToName(parsedGroups.op2, equates);
+            if (usingReg === null) {
+                inError = 1;
+                errorLine = i+1;
+                showError(new Error(`Line ${errorLine}: '${parsedGroups.op2}' is not a valid register.`));
+                continue;
+            }
+            let rc = addUsing(curUsings, parsedGroups.op1, usingReg, csectsFound);
             if(rc === 1){
                 //It is a CSECT name, continue
                 continue;
             }
-            rc = loadDSECTOffset(parsedGroups.op1, parsedGroups.op2 as RegisterName, machineState);
+            rc = loadDSECTOffset(parsedGroups.op1, usingReg, machineState);
             if (rc === -1){
                 inError = 1;
                 errorLine = i+1;
@@ -110,7 +173,10 @@ export function csectParser(preCode: string[], codeSegment: string[], machineSta
             }
             continue;
         } else if (parsedGroups.instr === 'DROP') {
-            dropUsing(curUsings, parsedGroups.op1 as RegisterName);
+            let dropReg = registerTokenToName(parsedGroups.op1, equates);
+            if (dropReg !== null) {
+                dropUsing(curUsings, dropReg);
+            }
             continue;
         }
         let currOperandCount = 0;
@@ -138,8 +204,8 @@ export function csectParser(preCode: string[], codeSegment: string[], machineSta
             showError(new Error(`Instruction '${parsedGroups.instr}' requires ${thisInstruction.format.operandTypes.length} operands, but ${currOperandCount} were used.`));
             continue;
         }
-        let op1 = parseOperand(parsedGroups.op1, machineState, curUsings); //Obtains the parsed operand 
-        let op2 = parseOperand(parsedGroups.op2, machineState, curUsings);
+        let op1 = parseOperand(parsedGroups.op1, machineState, curUsings, equates, thisInstruction.format.operandTypes[0]); //Obtains the parsed operand
+        let op2 = parseOperand(parsedGroups.op2, machineState, curUsings, equates, thisInstruction.format.operandTypes[1]);
 
         if (!op1) {
             showError(new Error(`BAD OPERAND 1: ${parsedGroups.op1}`));
@@ -185,15 +251,39 @@ export function csectParser(preCode: string[], codeSegment: string[], machineSta
         showError(new Error("Errors found in code. Exiting..."));
     }
     machineState.parsedCode = parsedCodeLines;
+    machineState.equates = Object.fromEntries(equates);
     return;
 }
 
-function parseOperand(operand: string, machine: IMachineState, curUsings: UsingEntry[]): Operand | null {
+function parseOperand(operand: string, machine: IMachineState, curUsings: UsingEntry[], equates: Map<string, number>, expectedType?: OperandType): Operand | null {
     if(!operand) return null;
+
+    // When the instruction's format says this operand IS a register, resolve it as one directly -
+    // this is how real HLASM decides an operand is a register (from the instruction itself, not
+    // from the operand text needing a special "R" prefix). Covers a plain number (`LR 1,2`), a
+    // name EQU'd to one (`LR BASEREG,2`), and the literal `R<n>` form some code still uses.
+    if (expectedType === 'register') {
+        const regNum = resolveRegisterToken(operand.trim(), equates);
+        if (regNum === null) return null;
+        return {
+            operandStr: operand,
+            operandType: 'register',
+            baseReg: `R${regNum}` as RegisterName,
+            indexReg: 'R0',
+            displacement: 0,
+            length: 0,
+            immediate: 0,
+            mask: 0
+        };
+    }
+
     // Need to validate each operand is valid
     let regRegex = /^(?<reg>R\d+)/;
-    let mvcRegex = /^(?<displace>\d+)\((?<length>\d+),(?<reg>R\d+)\)/;
-    let dispReg = /^(?<displace>\d+)\((?<reg>R\d+)\)/;
+    // The base register inside D(B) / D(L,B) addressing is captured generically here (not
+    // restricted to literal R<n>) so it can equally be a plain number or an EQU'd name - resolved
+    // via resolveRegisterToken below, same as a direct register operand.
+    let mvcRegex = /^(?<displace>\d+)\((?<length>\d+),(?<reg>\w+)\)/;
+    let dispReg = /^(?<displace>\d+)\((?<reg>\w+)\)/;
     let inlineConstStr = /^=C["'](?<constStr>[^']+)["']/;
     let inlineConstNum = /^=(?<prefix>[BFX])'(?<constNum>[^']+)'/;
     let literalCReg = /^C'(?<char>\d+)'/;
@@ -271,7 +361,16 @@ function parseOperand(operand: string, machine: IMachineState, curUsings: UsingE
             info.length = dsectField.bytelength;
         }
     } else {
-        info.baseReg = (operand1.groups?.reg ?? 'R0') as RegisterName;
+        // Only regRegex/mvcRegex/dispReg matches capture a `reg` group at all - literalCReg and
+        // immediateVal have no base register, so `info.baseReg` just keeps its R0 default for
+        // those. When a reg WAS captured, resolve it the same general way a direct register
+        // operand is (plain number, EQU'd name, or literal R<n>), failing the whole operand
+        // rather than silently falling back to R0 if it doesn't resolve to a real register.
+        if (operand1.groups?.reg !== undefined) {
+            const regNum = resolveRegisterToken(operand1.groups.reg, equates);
+            if (regNum === null) return null;
+            info.baseReg = `R${regNum}` as RegisterName;
+        }
         info.displacement = parseInt(operand1.groups?.displace ?? '0', 10);
         info.length = parseInt(operand1.groups?.length ?? '0', 10);
         if (operand1.groups?.char) {

@@ -63,10 +63,11 @@ interface IMachineState {
     dsectParsed: DSinterface[][];     //Contains parsed data derived from DSECT i.e label, Defined Constant Values.
     DClist: DCinterface[];
     parsedCode: Instruction[];      //Contains pasrsed instruction data from the CSECT
-    wto: string;    
+    wto: string;
     didJump?: boolean;
     LogoUri: string;
     hiStart: number;
+    equates: Record<string, number>;   //Symbol table built from `NAME EQU <number>` lines (see CsectParser's buildEquates)
 };
 
 export default IMachineState;
