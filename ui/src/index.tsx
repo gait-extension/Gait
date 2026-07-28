@@ -5,11 +5,14 @@ import '@fontsource/inter/latin-500.css';
 import '@fontsource/inter/latin-700.css';
 import '@fontsource/inter/latin-800.css';
 import { App } from './App';
+import ErrorBoundary from './ErrorBoundary';
 
 let container = document.getElementById("app")!;
 let root = createRoot(container)
 root.render(
   <StrictMode>
-    <App />
+    <ErrorBoundary>
+      <App />
+    </ErrorBoundary>
   </StrictMode>
 );

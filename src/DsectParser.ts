@@ -6,7 +6,10 @@ import { DSinterface } from "./ParserInterfaces";
 export function dsect_parser(dsectLine: string, offsetCounter: number): DSinterface {
 
     //Split up dsectline into tokens (based on spaces)
-    let temptokens = dsectLine.match(/^(\S+)?\s+(\S+)\s+(\S+)/) || [];
+    // Third token is optional - a directive with no operand at all (e.g. a bare `CSECT`) would
+    // otherwise fail to match this regex entirely, same issue fixed in AsmViewProvider's copy of
+    // this same tokenizing pattern.
+    let temptokens = dsectLine.match(/^(\S+)?\s+(\S+)(?:\s+(\S+))?/) || [];
     let tokens = temptokens.splice(1);
 
     //case for DSECT label

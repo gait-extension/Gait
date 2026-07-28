@@ -209,7 +209,15 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
     public interpret_code() {
         this.machineState.memory = new Memory();
         this.machineState.psw = 0;
-        this.interpret_dsect();
+        try {
+            this.interpret_dsect();
+        } catch (e) {
+            // Unlike csectParser just below, this used to have no try/catch at all - any error
+            // here (e.g. a malformed DSECT) aborted interpret_code entirely before it ever reached
+            // updateUI(), leaving the webview showing whatever it had before (the black Welcome
+            // Screen, on a first load) with no visible error anywhere.
+            this.displayError(e as Error);
+        }
         let [codePlaintext, startLine] = highlighted_section();
         let preCodePlaintext = get_up_to_highlighted_code();
         this.machineState.rawCode = codePlaintext;
@@ -342,14 +350,22 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
         // Splits lines from entire module text input
         let dsectPlaintext = get_entire_module();
         let dsectLines = dsectPlaintext.split("\n");
-        // One running byte-offset counter per DSECT (indexed by dsectcounter), instead of a
-        // single counter shared across all of them - otherwise each DSECT's fields keep
-        // accumulating onto the SAME running total, and every DSECT ends up allocated a memory
-        // block sized to the combined length of every DSECT in the file instead of just its own.
+        // One running byte-offset counter per DSECT (indexed the same as dsectParsed - always
+        // dsectParsed.length-1 for whichever DSECT is currently open), instead of a single counter
+        // shared across all of them - otherwise each DSECT's fields keep accumulating onto the
+        // SAME running total, and every DSECT ends up allocated a memory block sized to the
+        // combined length of every DSECT in the file instead of just its own.
+        //
+        // There used to be a separately-tracked `dsectcounter` index here, incremented once when a
+        // CSECT closed an open DSECT and again when a fresh DSECT began - but the CSECT-closing
+        // increment doesn't push a new dsectParsed/offsetCounters slot itself, it just assumes one
+        // will show up later when the next DSECT does. A DSECT placed before the CSECT (valid
+        // HLASM - a DSECT can appear anywhere, closed by another DSECT, a CSECT, or EOF) breaks
+        // that assumption whenever it isn't followed by another DSECT, leaving the counter pointing
+        // past the end of the array and crashing the allocation loop below on dsectParsed[i][0]
+        // being undefined. Deriving the index directly from the array's own length instead means
+        // it can never drift out of sync with what's actually been pushed.
         let offsetCounters: number[] = [];
-
-        //create variables for counting dsect and flag for in dsect
-        let dsectcounter = 0;
         let indsect = false;
 
         //clear out arrays before interpreting dsect
@@ -367,18 +383,25 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
                 //do nothing here, just ignoring comments   
             }else{
 
-                let temptokens = dsectLines[i].match(/^(\S+)?\s+(\S+)\s+(\S+)/) || [];
+                // The third token is optional (not just its value, the whole `\s+token` bit) -
+                // a bare directive like `HFIBDEMO CSECT` with no operand at all otherwise fails
+                // to match this regex entirely, leaving tokens[1] undefined instead of "CSECT".
+                // That silently breaks the indsect=false reset below, which normally doesn't
+                // matter (indsect is already false by the time a CSECT with no operand is this
+                // reached in every file that puts its DSECTs after the CSECT) - but leaves indsect
+                // stuck true forever for a DSECT placed before such a CSECT, so real CSECT-body
+                // code afterward keeps getting misparsed as more DSECT fields.
+                let temptokens = dsectLines[i].match(/^(\S+)?\s+(\S+)(?:\s+(\S+))?/) || [];
                 let tokens = temptokens.splice(1);
 
-                if(tokens[1] === "CSECT" && indsect === true){
+                if(tokens[1] === "CSECT"){
+                    // A CSECT always closes whatever DSECT (if any) was open - a no-op if we
+                    // weren't in one.
                     indsect = false;
-                    dsectcounter++;
-                }else if(tokens[1] === "DSECT" && indsect === true){
-                    indsect = true;
-                    this.machineState.dsectParsed.push([]);
-                    offsetCounters.push(0);
-                    dsectcounter++;
-                }else if(tokens[1] === "DSECT" && indsect === false){
+                }else if(tokens[1] === "DSECT"){
+                    // Starts a brand new DSECT regardless of whether one was already open - a
+                    // DSECT immediately following another DSECT implicitly closes the previous
+                    // one, same as a CSECT would.
                     indsect = true;
                     this.machineState.dsectParsed.push([]);
                     offsetCounters.push(0);
@@ -461,14 +484,15 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
                     
                 }else if(indsect === true){
                     //handler for the offset counter for each DS/DC type
-                    let parsedobj = dsect_parser(dsectLines[i], offsetCounters[dsectcounter]);
+                    let dsectIdx = this.machineState.dsectParsed.length - 1;
+                    let parsedobj = dsect_parser(dsectLines[i], offsetCounters[dsectIdx]);
                     if(parsedobj.DStype === 'Unsupported'){
                         //do nothing
                     }else{
 
-                        this.machineState.dsectParsed[dsectcounter].push(parsedobj);
+                        this.machineState.dsectParsed[dsectIdx].push(parsedobj);
                         //add offset to this DSECT's own counter after calculating in parser
-                        offsetCounters[dsectcounter] += this.machineState.dsectParsed[dsectcounter][this.machineState.dsectParsed[dsectcounter].length - 1].bytelength;
+                        offsetCounters[dsectIdx] += this.machineState.dsectParsed[dsectIdx][this.machineState.dsectParsed[dsectIdx].length - 1].bytelength;
                     }
                 }
             }
@@ -479,11 +503,8 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
         console.log('Creating memory from DSECT...');
 
         //create memory and place into title offset
-        //this.machineState.dsectParsed.length;
-        let i = 0;
-        while(i <= dsectcounter){
+        for (let i = 0; i < this.machineState.dsectParsed.length; i++) {
             this.machineState.dsectParsed[i][0].offset = this.machineState.memory.allocateMemory(offsetCounters[i]);
-            i++;
         }
         
 
