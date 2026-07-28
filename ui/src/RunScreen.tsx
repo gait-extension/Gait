@@ -759,7 +759,7 @@ function formatFieldNumber(mode: ByteMode, raw: bigint, bits: number): string {
 }
 
 function FieldsRow(props: { base: number, field: DSinterface, mem: Memory, mode: ByteMode }) {
-    const { changedAddresses } = useMachineStore();
+    const { changedAddresses, changeSource } = useMachineStore();
     const { accentColor } = useThemeStore();
     let value = '';
     const type = props.field.DStype;
@@ -783,9 +783,14 @@ function FieldsRow(props: { base: number, field: DSinterface, mem: Memory, mode:
 
     // Highlight this field's value if ANY byte backing it changed on the last instruction -
     // matches the granularity Memory highlights at (per-byte), just rolled up to the field level.
+    // Not, though, if editing THIS panel is what caused it - Fields and Memory both read/write
+    // the same underlying bytes, so an edit here always "changes memory" too, but there's no
+    // point highlighting the exact field the user just typed into themselves.
     let changed = false;
-    for (let i = 0; i < fieldBytelength; i++) {
-        if (changedAddresses.has(fieldAddress + i)) { changed = true; break; }
+    if (changeSource !== 'fields-panel') {
+        for (let i = 0; i < fieldBytelength; i++) {
+            if (changedAddresses.has(fieldAddress + i)) { changed = true; break; }
+        }
     }
 
     let offsetDisplay: ReactNode;
@@ -967,7 +972,7 @@ const MEMORY_ROW_MIN_WIDTH: Record<number, number> = {
 };
 
 function MemoryPanel(props: { onHeaderMinWidthChange?: (width: number) => void }) {
-    const { machine, changedAddresses } = useMachineStore();
+    const { machine, changedAddresses, changeSource } = useMachineStore();
     const { accentColor } = useThemeStore();
     const memory = machine.memory.memory;
     const addresses = Object.keys(memory);
@@ -1090,7 +1095,11 @@ function MemoryPanel(props: { onHeaderMinWidthChange?: (width: number) => void }
                                                 </th>
                                                 {row.map((val, col) => {
                                                     const idx = i * bytesPerRow + col;
-                                                    const changed = changedAddresses.has(Number(activePage) + idx);
+                                                    // Not highlighted if editing THIS panel is what caused it - Memory and Fields
+                                                    // both read/write the same underlying bytes, so an edit here always
+                                                    // "changes a field" too, but there's no point highlighting the exact byte
+                                                    // the user just typed into themselves.
+                                                    const changed = changeSource !== 'memory-panel' && changedAddresses.has(Number(activePage) + idx);
                                                     // A blank spacer column after every completed fullword (except the
                                                     // row's last one, which has nothing after it to separate from)
                                                     // approximates the gaps in a classic hex-dump listing.

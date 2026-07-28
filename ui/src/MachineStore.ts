@@ -27,6 +27,13 @@ export interface MachineStore {
     // are absolute (page + byte offset), matching how Memory.decompose reconstructs them.
     changedRegisters: Set<RegisterName>;
     changedAddresses: Set<number>;
+    // Which panel produced the current changedRegisters/changedAddresses snapshot. Memory and
+    // Fields both ultimately read/write the same underlying bytes, so editing one always changes
+    // the other's displayed value too - but a panel shouldn't highlight the exact edit the user
+    // just made there themselves (they're already looking right at it); it should only highlight
+    // what changed as a side effect *elsewhere*. 'run' (Step/Run) highlights everywhere, same as
+    // before.
+    changeSource: 'run' | 'memory-panel' | 'fields-panel';
     updateFromExtension: (machine: IMachineState, touchedRegisters: RegisterName[], touchedAddresses: number[]) => void;
     stopFromExtension: (machine: IMachineState) => void;
     updateRegister: (reg: number, value: number) => void;
@@ -69,6 +76,7 @@ const useMachineStore = create<MachineStore>((_set, get) => {
         memoryTick: 0,
         changedRegisters: new Set(),
         changedAddresses: new Set(),
+        changeSource: 'run',
         machine: {
             psw: 0,
             rawCode: '',
@@ -107,6 +115,7 @@ const useMachineStore = create<MachineStore>((_set, get) => {
             // there's no need to re-derive anything from comparing old vs. new state here.
             state.changedRegisters = new Set(touchedRegisters);
             state.changedAddresses = new Set(touchedAddresses);
+            state.changeSource = 'run';
             state.loaded = true;
             state.machine = newMachine;
         }),
@@ -155,9 +164,14 @@ const useMachineStore = create<MachineStore>((_set, get) => {
         }),
 
         setMem: setter((state, page, idx, value) => {
+            const address = page + idx;
+
             if (value.length === 0) {
                 state.machine.memory.memory[page][idx] = 0;
                 state.memoryTick++;
+                state.changedAddresses = new Set([address]);
+                state.changedRegisters = new Set();
+                state.changeSource = 'memory-panel';
                 return;
             }
 
@@ -166,6 +180,9 @@ const useMachineStore = create<MachineStore>((_set, get) => {
 
             state.machine.memory.memory[page][idx] = parseInt(value, 16);
             state.memoryTick++;
+            state.changedAddresses = new Set([address]);
+            state.changedRegisters = new Set();
+            state.changeSource = 'memory-panel';
         }),
 
         // Writes a DSECT field's edited value straight into the same underlying memory bytes
@@ -173,6 +190,7 @@ const useMachineStore = create<MachineStore>((_set, get) => {
         // the Memory panel too.
         setFieldValue: setter((state, address, dstype, bytelength, raw) => {
             const mem = state.machine.memory;
+            const writtenLength = dstype === 'Fullword' ? 4 : dstype === 'Halfword' ? 2 : bytelength;
 
             try {
                 if (dstype === 'Fullword') {
@@ -197,6 +215,9 @@ const useMachineStore = create<MachineStore>((_set, get) => {
             }
 
             state.memoryTick++;
+            state.changedAddresses = new Set(Array.from({ length: writtenLength }, (_, i) => address + i));
+            state.changedRegisters = new Set();
+            state.changeSource = 'fields-panel';
         })
     });
 });

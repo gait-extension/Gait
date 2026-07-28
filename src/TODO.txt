@@ -1,9 +1,0 @@
-Stuff left to do for the morning:
-
--get demo recording for slow building process on zos
-
--Implement wto
-
--Implement field view
-
--test that everything works
