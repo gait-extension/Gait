@@ -80,6 +80,7 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
             LogoUri: "",
             hiStart: 0,
             equates: {},
+            loadCount: 0,
         };
     }
 
@@ -178,6 +179,8 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
 
                         this.machineState.equates = {};    //Clear the equate symbol table.
 
+                        this.machineState.loadCount++;    //Same "something loaded" signal a fresh Load Assembly Code sends.
+
                         // Reset AFTER the zeroing above, not before - those assignments go through
                         // the same registers Proxy that tracks real writes, so resetting first
                         // would just have every register end up marked "touched" again. Clearing
@@ -209,6 +212,7 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
     public interpret_code() {
         this.machineState.memory = new Memory();
         this.machineState.psw = 0;
+        this.machineState.loadCount++;
         try {
             this.interpret_dsect();
         } catch (e) {

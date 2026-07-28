@@ -430,6 +430,16 @@ function CodePanel() {
     const { accentColor, accentTextColor } = useThemeStore();
     const [tab, setTab] = useState<'CODE' | 'WTO'>('CODE');
 
+    // A fresh "Load Assembly Code" (or Clear) reinitializes most of the machine but has no way to
+    // reach into this component's own tab state - without this, loading new code while WTO
+    // happened to be selected leaves the user staring at the previous program's stale output
+    // instead of the newly loaded code. Keyed on loadCount rather than rawCode itself, since
+    // reloading the exact same code wouldn't change rawCode's value at all, but should still
+    // reset the tab.
+    useEffect(() => {
+        setTab('CODE');
+    }, [machine.loadCount]);
+
     // Tracks how much of `machine.wto` has actually been seen. While the WTO tab is open this
     // stays synced to the live length (so nothing there ever counts as "new"); once the user
     // switches away, it freezes, so any WTO output appended afterwards lights up the dot.

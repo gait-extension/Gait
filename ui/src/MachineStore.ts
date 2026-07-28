@@ -96,6 +96,7 @@ const useMachineStore = create<MachineStore>((_set, get) => {
             LogoUri: '',
             hiStart: 0,
             equates: {},
+            loadCount: 0,
         },
 
         /* Example of how to update state. When you call this, it's just called like this:

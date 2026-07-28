@@ -68,6 +68,10 @@ interface IMachineState {
     LogoUri: string;
     hiStart: number;
     equates: Record<string, number>;   //Symbol table built from `NAME EQU <number>` lines (see CsectParser's buildEquates)
+    // Incremented once per "Load Assembly Code" (and Clear), regardless of whether the reloaded
+    // code is identical to what was already loaded - rawCode alone can't signal that case, since
+    // reloading the exact same text doesn't change its value at all.
+    loadCount: number;
 };
 
 export default IMachineState;
