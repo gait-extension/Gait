@@ -1,12 +1,29 @@
 import * as vscode from 'vscode';
-import IMachineState, { deserializeMachine, serializeMachine, getCurrentLineIdx, RegisterName } from './IMachineState';
+import IMachineState, { deserializeMachine, serializeMachine, getCurrentLineIdx, RegisterName, RegisterNames } from './IMachineState';
 import { dsect_parser } from './DsectParser';
-import Memory from './Memory';
+import Memory, { IMemoryBank } from './Memory';
 import { csectParser } from './CsectParser';
 import { execute } from './execute';
 import { DCinterface } from "./ParserInterfaces";
 import { off } from 'process';
 import { editorHighlight } from './execute';
+
+// Everything a single instruction can actually mutate - enough to fully restore the machine to
+// how it looked right before that instruction ran. Doesn't include parsedCode/dsectParsed/rawCode
+// etc. since those only ever change on a fresh Load, never mid-execution.
+interface MachineSnapshot {
+    registers: { [R in RegisterName]: bigint };
+    memory: IMemoryBank;
+    psw: number;
+    pswStored: number;
+    conditionCode: number;
+    wto: string;
+}
+
+// Caps how many instructions "Step Back" can undo - mostly a safety net against unbounded memory
+// growth if a buggy test program loops for a very long time under Run, not a limit anyone's
+// likely to actually hit while debugging by hand.
+const MAX_STEP_HISTORY = 1000;
 
 export default class AsmViewProvider implements vscode.WebviewViewProvider {
 
@@ -27,6 +44,9 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
     // reset before each instruction, populated via the Proxy set up in trackRegisterWrites, and
     // reported to the webview alongside the regular state update so it can highlight them.
     private touchedRegisters: Set<RegisterName>;
+    // One snapshot per executed instruction (from either Step or Run), oldest first - "Step Back"
+    // pops the most recent one and restores it. Reset on every fresh Load and on Clear.
+    private stepHistory: MachineSnapshot[];
 
     // Wraps machine.registers in a Proxy that records every write into touchedRegisters. Must be
     // re-applied any time this.machineState.registers is replaced outright (deserializeMachine
@@ -44,10 +64,65 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
         });
     }
 
+    private cloneMemoryBank(bank: IMemoryBank): IMemoryBank {
+        const clone: IMemoryBank = {};
+        for (const key of Object.keys(bank)) {
+            clone[Number(key)] = [...bank[Number(key)]];
+        }
+        return clone;
+    }
+
+    // Captures everything an instruction could mutate, right before it runs - called once per
+    // execute() in both the Run loop and Step.
+    private pushHistory() {
+        this.stepHistory.push({
+            registers: { ...this.machineState.registers },
+            memory: this.cloneMemoryBank(this.machineState.memory.memory),
+            psw: this.machineState.psw,
+            pswStored: this.machineState.pswStored,
+            conditionCode: this.machineState.conditionCode,
+            wto: this.machineState.wto,
+        });
+        if (this.stepHistory.length > MAX_STEP_HISTORY) {
+            this.stepHistory.shift();
+        }
+    }
+
+    // Restores a snapshot captured by pushHistory. Register writes go through the same Proxy a
+    // forward Step/Run would use (assigning into the existing object, not replacing it, so the
+    // Proxy set up by trackRegisterWrites keeps working for future instructions) - so they'd
+    // normally show up as "touched"/highlighted, which doesn't make sense for a step BACKWARD;
+    // clearing the tracked sets afterward suppresses that.
+    private restoreSnapshot(snapshot: MachineSnapshot) {
+        for (const reg of RegisterNames) {
+            this.machineState.registers[reg] = snapshot.registers[reg];
+        }
+        this.machineState.memory.memory = this.cloneMemoryBank(snapshot.memory);
+        this.machineState.psw = snapshot.psw;
+        this.machineState.pswStored = snapshot.pswStored;
+        this.machineState.conditionCode = snapshot.conditionCode;
+        this.machineState.wto = snapshot.wto;
+
+        this.touchedRegisters.clear();
+        this.machineState.memory.touched.clear();
+    }
+
+    // Handler for the "Step Back" button - pops and restores the last pushHistory snapshot, if
+    // there is one.
+    public runInterpreterSBSBack() {
+        if (this.running) return;
+        const snapshot = this.stepHistory.pop();
+        if (!snapshot) return;
+        this.restoreSnapshot(snapshot);
+        this._view?.show?.(true);
+        this.updateUI();
+    }
+
     constructor(private readonly _extensionUri: vscode.Uri) {
         this.running = false;
         this.loaded = false;
         this.touchedRegisters = new Set();
+        this.stepHistory = [];
         this.breakpoints = new Set();
         this.machineState = {
             registers: {
@@ -137,6 +212,11 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
                         this.runInterpreterSBS();
                         break;
                     }
+                case 'step-back':
+                    {
+                        this.runInterpreterSBSBack();
+                        break;
+                    }
                 case 'reset-machine-state':
                     {
                         //Initilize registers to zero
@@ -179,6 +259,8 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
 
                         this.machineState.equates = {};    //Clear the equate symbol table.
 
+                        this.stepHistory = [];    //Nothing left to step back into once everything's been reset.
+
                         this.machineState.loadCount++;    //Same "something loaded" signal a fresh Load Assembly Code sends.
 
                         // Reset AFTER the zeroing above, not before - those assignments go through
@@ -213,6 +295,7 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
         this.machineState.memory = new Memory();
         this.machineState.psw = 0;
         this.machineState.loadCount++;
+        this.stepHistory = [];
         try {
             this.interpret_dsect();
         } catch (e) {
@@ -256,6 +339,7 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
             let wtoLen = this.machineState.wto.length;
             this.touchedRegisters.clear();
             this.machineState.memory.touched.clear();
+            this.pushHistory();
 
             try {
                 ranInstruction = execute(this.machineState);
@@ -301,6 +385,7 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
     public runInterpreterSBS() {
         this.touchedRegisters.clear();
         this.machineState.memory.touched.clear();
+        this.pushHistory();
 
         //The two code lines below execute instructions
         try {
@@ -329,6 +414,7 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
             // reloading a register that already held 10.
             touchedRegisters: Array.from(this.touchedRegisters),
             touchedAddresses: Array.from(this.machineState.memory.touched),
+            canStepBack: this.stepHistory.length > 0,
         });
     }
 

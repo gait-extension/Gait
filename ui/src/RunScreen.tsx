@@ -220,7 +220,7 @@ function CenterHandle(props: { colFrac: number, rowFrac: number, onPointerDown: 
 }
 
 function Toolbar(props: { onOpenTutorial: () => void }) {
-    const { running, runInterpreter, stopInterpreter, runInterpreterSBS, clearFunc, machine } = useMachineStore();
+    const { running, runInterpreter, stopInterpreter, runInterpreterSBS, runInterpreterSBSBack, canStepBack, clearFunc, machine } = useMachineStore();
     const { accentTextColor } = useThemeStore();
     const toggleRun = () => running ? stopInterpreter() : runInterpreter();
 
@@ -236,6 +236,7 @@ function Toolbar(props: { onOpenTutorial: () => void }) {
         }}>
             <div data-tour="controls" style={{ display: 'flex', gap: 6 }}>
                 <ToolbarButton label={running ? 'Stop' : 'Run'} icon={<PlayIcon/>} onClick={toggleRun}/>
+                <ToolbarButton label="Step Back" icon={<StepBackIcon/>} onClick={runInterpreterSBSBack} disabled={running || !canStepBack}/>
                 <ToolbarButton label="Step" icon={<StepIcon/>} onClick={runInterpreterSBS} disabled={running}/>
                 <ToolbarButton label="Clear" icon={<TrashIcon/>} onClick={clearFunc} color="#CC3E44"/>
                 <ToolbarButton label="" icon={<QuestionMarkIcon/>} onClick={props.onOpenTutorial} title="Show tutorial"/>
@@ -411,6 +412,16 @@ function StepIcon() {
         <svg width="12" height="10" viewBox="0 0 20 16" fill="none">
             <rect x="0" y="1" width="2.2" height="14" fill="currentColor"/>
             <path d="M6 1.5 L18 8 L6 14.5 Z" fill="currentColor"/>
+        </svg>
+    );
+}
+
+// Mirror image of StepIcon - bar on the right, triangle pointing left.
+function StepBackIcon() {
+    return (
+        <svg width="12" height="10" viewBox="0 0 20 16" fill="none">
+            <rect x="17.8" y="1" width="2.2" height="14" fill="currentColor"/>
+            <path d="M14 1.5 L2 8 L14 14.5 Z" fill="currentColor"/>
         </svg>
     );
 }
@@ -1244,7 +1255,7 @@ function EmptyState(props: { text: string }) {
 interface TourStep { target?: string, title: string, body: string }
 
 const TOUR_STEPS: TourStep[] = [
-    { target: 'controls', title: 'Run Controls', body: 'Run executes the loaded program continuously; clicking it again stops it mid-run. Step executes a single instruction at a time. Clear resets the registers, memory, and loaded code back to empty.' },
+    { target: 'controls', title: 'Run Controls', body: 'Run executes the loaded program continuously; clicking it again stops it mid-run. Step executes a single instruction at a time, and Step Back undoes the last instruction (from either Step or Run), restoring registers, memory, and the PSW to how they were right before it ran. Clear resets the registers, memory, and loaded code back to empty.' },
     { target: 'psw', title: 'Program Status Word', body: 'The index of the next instruction that will execute within the loaded code. Watch it advance as you Step or Run.' },
     { target: 'code', title: 'Code / WTO', body: 'The Code tab shows the loaded assembly, auto-scrolling to and highlighting the instruction the PSW points at. Click on or to the left of a line number to set a breakpoint (shown as a colored dot) - Run will stop right before executing that line. Switch to the WTO tab to see program output - a small dot appears on the tab when there’s new output you haven’t looked at yet.' },
     { target: 'registers', title: 'Registers', body: 'The current value of every general-purpose register. Click a value to edit it directly, and use the HEX / DEC / BIN / CHR buttons to change how values are displayed. A register lights up in the accent color right after an instruction writes to it - even if the value didn’t actually change - until the next instruction runs.' },

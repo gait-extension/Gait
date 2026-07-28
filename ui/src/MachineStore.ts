@@ -34,12 +34,16 @@ export interface MachineStore {
     // what changed as a side effect *elsewhere*. 'run' (Step/Run) highlights everywhere, same as
     // before.
     changeSource: 'run' | 'memory-panel' | 'fields-panel';
-    updateFromExtension: (machine: IMachineState, touchedRegisters: RegisterName[], touchedAddresses: number[]) => void;
+    // Whether the extension has at least one instruction of history to undo - see
+    // AsmViewProvider's stepHistory. Drives whether the Step Back button is enabled.
+    canStepBack: boolean;
+    updateFromExtension: (machine: IMachineState, touchedRegisters: RegisterName[], touchedAddresses: number[], canStepBack: boolean) => void;
     stopFromExtension: (machine: IMachineState) => void;
     updateRegister: (reg: number, value: number) => void;
     stopInterpreter: () => void;
     runInterpreter: () => void;
     runInterpreterSBS: () => void;
+    runInterpreterSBSBack: () => void;
     newWto: (input: string) => void;
     setMem: (page: number, idx: number, value: string) => void;
     setFieldValue: (address: number, dstype: string, bytelength: number, raw: string) => void;
@@ -77,6 +81,7 @@ const useMachineStore = create<MachineStore>((_set, get) => {
         changedRegisters: new Set(),
         changedAddresses: new Set(),
         changeSource: 'run',
+        canStepBack: false,
         machine: {
             psw: 0,
             rawCode: '',
@@ -110,13 +115,14 @@ const useMachineStore = create<MachineStore>((_set, get) => {
             state.machine.registers[register] = BigInt(value);
         }),
 
-        updateFromExtension: setter((state, newMachine, touchedRegisters, touchedAddresses) => {
+        updateFromExtension: setter((state, newMachine, touchedRegisters, touchedAddresses, canStepBack) => {
             // The extension is authoritative here (see AsmViewProvider.trackRegisterWrites /
             // Memory.touched) - it already resets these to empty on a fresh load or Clear, so
             // there's no need to re-derive anything from comparing old vs. new state here.
             state.changedRegisters = new Set(touchedRegisters);
             state.changedAddresses = new Set(touchedAddresses);
             state.changeSource = 'run';
+            state.canStepBack = canStepBack;
             state.loaded = true;
             state.machine = newMachine;
         }),
@@ -138,6 +144,12 @@ const useMachineStore = create<MachineStore>((_set, get) => {
             VsCodeApi.postMessage({
                 type: 'run-interpreter-sbs',
                 machineState: serializeMachine(get().machine),
+            });
+        },
+
+        runInterpreterSBSBack: () => {
+            VsCodeApi.postMessage({
+                type: 'step-back',
             });
         },
 

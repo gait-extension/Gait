@@ -25,7 +25,7 @@ export function App() {
             switch (message.type) {
                 case 'vm-run-update':
                     {
-                        updateFromExtension(deserializeMachine(message.machineState), message.touchedRegisters ?? [], message.touchedAddresses ?? []);
+                        updateFromExtension(deserializeMachine(message.machineState), message.touchedRegisters ?? [], message.touchedAddresses ?? [], message.canStepBack ?? false);
                         break;
                     }
                 case 'vm-new-wto':
