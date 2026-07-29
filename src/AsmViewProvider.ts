@@ -18,6 +18,11 @@ interface MachineSnapshot {
     pswStored: number;
     conditionCode: number;
     wto: string;
+    // Whatever was highlighted right before this instruction ran (i.e. what the instruction
+    // BEFORE it touched) - restoring this on a Step Back shows the highlight state as it
+    // genuinely looked at this point in history, instead of just going blank.
+    touchedRegisters: RegisterName[];
+    touchedAddresses: number[];
 }
 
 // Caps how many instructions "Step Back" can undo - mostly a safety net against unbounded memory
@@ -73,7 +78,10 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
     }
 
     // Captures everything an instruction could mutate, right before it runs - called once per
-    // execute() in both the Run loop and Step.
+    // execute() in both the Run loop and Step, and BEFORE touchedRegisters/memory.touched get
+    // cleared for that upcoming instruction. That ordering matters: at this point those sets
+    // still hold whatever the PREVIOUS instruction touched, which is exactly the highlight state
+    // that should reappear if this instruction is later undone via Step Back.
     private pushHistory() {
         this.stepHistory.push({
             registers: { ...this.machineState.registers },
@@ -82,6 +90,8 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
             pswStored: this.machineState.pswStored,
             conditionCode: this.machineState.conditionCode,
             wto: this.machineState.wto,
+            touchedRegisters: Array.from(this.touchedRegisters),
+            touchedAddresses: Array.from(this.machineState.memory.touched),
         });
         if (this.stepHistory.length > MAX_STEP_HISTORY) {
             this.stepHistory.shift();
@@ -92,7 +102,10 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
     // forward Step/Run would use (assigning into the existing object, not replacing it, so the
     // Proxy set up by trackRegisterWrites keeps working for future instructions) - so they'd
     // normally show up as "touched"/highlighted, which doesn't make sense for a step BACKWARD;
-    // clearing the tracked sets afterward suppresses that.
+    // restoring the snapshot's own touched sets afterward (in place, not by reassigning - the
+    // Proxy/Memory instance both hold onto these exact Set objects) replaces that with the
+    // highlight state that genuinely applied at this point in history, rather than leaving it
+    // blank.
     private restoreSnapshot(snapshot: MachineSnapshot) {
         for (const reg of RegisterNames) {
             this.machineState.registers[reg] = snapshot.registers[reg];
@@ -104,7 +117,13 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
         this.machineState.wto = snapshot.wto;
 
         this.touchedRegisters.clear();
+        for (const reg of snapshot.touchedRegisters) {
+            this.touchedRegisters.add(reg);
+        }
         this.machineState.memory.touched.clear();
+        for (const addr of snapshot.touchedAddresses) {
+            this.machineState.memory.touched.add(addr);
+        }
     }
 
     // Handler for the "Step Back" button - pops and restores the last pushHistory snapshot, if
@@ -337,9 +356,12 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
 
         while (this.running && ranInstruction) {
             let wtoLen = this.machineState.wto.length;
+            // Must run before the clears below - pushHistory needs to see this instruction's
+            // as-yet-uncleared touched sets (i.e. what the PREVIOUS instruction touched) so a
+            // later Step Back can restore that highlight state instead of just blanking it.
+            this.pushHistory();
             this.touchedRegisters.clear();
             this.machineState.memory.touched.clear();
-            this.pushHistory();
 
             try {
                 ranInstruction = execute(this.machineState);
@@ -383,9 +405,10 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
 
     //runner for when step button pressed
     public runInterpreterSBS() {
+        // Must run before the clears below - see the identical comment in runInterpreter().
+        this.pushHistory();
         this.touchedRegisters.clear();
         this.machineState.memory.touched.clear();
-        this.pushHistory();
 
         //The two code lines below execute instructions
         try {
