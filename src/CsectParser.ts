@@ -63,7 +63,12 @@ export function csectParser(preCode: string[], codeSegment: string[], machineSta
     // declared once at the top (in what ends up as preCode once the user highlights just the
     // executable body) and used throughout - scan both halves before parsing any operands.
     let equates = buildEquates([...preCode, ...codeSegment]);
-    let codeLineRegex = /^(?<label>\S+)?\s+(?<instr>\w+)\s+(?<op1>(?:R\d+|\d+\(\d+,R\d+\)|TEXT=\w+|\w+|\*))(?:,(?<op2>(?:R\d+|\d+(?:\(R\d+\))|=?C['"][^'"]+['"]|=?X'[0-9A-F]+'|=?B'[01]+'|=?F'\d+'|\w+)))?/;
+    // op1/op2's catch-all (`-?\w+`) and the F-type literal (`=?F'-?\d+'`) both allow a leading
+    // minus - real signed decimal forms like `LHI R1,-5`, `AHI R2,-3`, or `A R4,=F'-2'` would
+    // otherwise fail to capture a second operand at all, silently dropping the whole line (the
+    // codeSegment loop below only treats a non-match as a hard error if the line has no
+    // whitespace anywhere in it, which is never true for a real instruction line).
+    let codeLineRegex = /^(?<label>\S+)?\s+(?<instr>\w+)\s+(?<op1>(?:R\d+|\d+\(\d+,R\d+\)|TEXT=\w+|-?\w+|\*))(?:,(?<op2>(?:R\d+|\d+(?:\(R\d+\))|=?C['"][^'"]+['"]|=?X'[0-9A-F]+'|=?B'[01]+'|=?F'-?\d+'|-?\w+)))?/;
     for(let j = 0; j < preCode.length;j++){
         // Loop through code prior to selection to build USING list for highlighted code section
         let thisLine: string = preCode[j];
@@ -287,7 +292,9 @@ function parseOperand(operand: string, machine: IMachineState, curUsings: UsingE
     let inlineConstStr = /^=C["'](?<constStr>[^']+)["']/;
     let inlineConstNum = /^=(?<prefix>[BFX])'(?<constNum>[^']+)'/;
     let literalCReg = /^C'(?<char>\d+)'/;
-    let immediateVal = /^(?<immediate>\d+)/;
+    // Allows a leading minus so plain signed immediates (e.g. `AHI R2,-3`) resolve correctly -
+    // parseInt already handles the sign once the regex actually captures it.
+    let immediateVal = /^(?<immediate>-?\d+)/;
     let wtoDsect = /^TEXT=(?<dsect>\w+)/;
     let dsectVal = /^(?<dsect>\w+)/;
     let regexArr: [RegExp, OperandType][] = [

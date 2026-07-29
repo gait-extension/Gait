@@ -71,6 +71,13 @@ export const formats: InstructionFormat[] = [
         length: 6
     },
     {
+        formatName: "RS-a",
+        // The shift instructions (SLL/SRL/SLA/SRA) - second operand is a shift COUNT computed
+        // via base+displacement arithmetic, not an address that gets read from.
+        operandTypes:["register","base-displacement-length"],
+        length: 4
+    },
+    {
         formatName: "My-Branch",
         operandTypes:["register"],
         length: 1
@@ -354,9 +361,29 @@ export const supportedInstructions: InstructionSpec[] = [
         mnemonic: "AR",
         name: "Add Register",
         format: findFormat("RR"),
+    },
+    {
+        mnemonic: "SLL",
+        name: "Shift Left Logical(32)",
+        format: findFormat("RS-a"),
+    },
+    {
+        mnemonic: "SRL",
+        name: "Shift Right Logical(32)",
+        format: findFormat("RS-a"),
+    },
+    {
+        mnemonic: "SLA",
+        name: "Shift Left Algebraic(32)",
+        format: findFormat("RS-a"),
+    },
+    {
+        mnemonic: "SRA",
+        name: "Shift Right Algebraic(32)",
+        format: findFormat("RS-a"),
     }
 
-    /* 
+    /*
     
     Here are the instructions that need to be implemented.
 

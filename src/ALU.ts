@@ -141,7 +141,8 @@ export default class ALU {
         };
     }
 
-    private setConditionArithmetic(res: bigint, bits: number) {
+    // Public so SLA/SRA in execute.ts can reuse this for their own overflow/sign detection.
+    public setConditionArithmetic(res: bigint, bits: number) {
         if (res !== BigInt.asIntN(bits, res)) {
             // overflow occurred
             this.machine.conditionCode = 3;

@@ -112,7 +112,11 @@ const useMachineStore = create<MachineStore>((_set, get) => {
         updateRegister: setter((state, reg, value) => {
             let register = `R${reg}` as RegisterName;
             console.log('Writing ', value, ' to ', register);
-            state.machine.registers[register] = BigInt(value);
+            // Registers are always stored as their unsigned 32-bit two's-complement bit pattern
+            // (matching how every instruction's execute() writes them) - normalizing a negative
+            // `value` here (e.g. from typing "-5" in DEC mode) keeps that consistent, so HEX/BIN
+            // display modes still show the correct bits instead of a literal "-5" string.
+            state.machine.registers[register] = BigInt.asUintN(32, BigInt(value));
         }),
 
         updateFromExtension: setter((state, newMachine, touchedRegisters, touchedAddresses, canStepBack) => {

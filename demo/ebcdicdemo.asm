@@ -18,18 +18,18 @@ R14      EQU   14
 R15      EQU   15
 ***********************************************************************
 *                                                                     *
-*        EBCDEMO                                                     *
+*        EBCDEMO                                                      *
 *                                                                     *
-*        Demonstrates that character data now lives in virtual       *
-*        memory as EBCDIC (IBM CP037), not ASCII, and only gets      *
-*        converted back to ASCII for display - WTO output, and the   *
-*        Memory/Fields/Registers panels' CHR view.                   *
+*        Demonstrates that character data now lives in virtual        *
+*        memory as EBCDIC (IBM CP037), not ASCII, and only gets       *
+*        converted back to ASCII for display - WTO output, and the    *
+*        Memory/Fields/Registers panels' CHR view.                    *
 *                                                                     *
-*        After running, open the Memory panel, switch to HEX, and    *
+*        After running, open the Memory panel, switch to HEX, and     *
 *        inspect FLDUPPER/FLDLOWER: 'C' should read X'C3' and 'c'     *
-*        should read X'83' - real EBCDIC codes, not their ASCII      *
+*        should read X'83' - real EBCDIC codes, not their ASCII       *
 *        equivalents (X'43'/X'63'). Flip to CHR mode and they should  *
-*        decode straight back to the letters you typed.              *
+*        decode straight back to the letters you typed.               *
 *                                                                     *
 *        PROGRAM ENTRY                                                *
 *                                                                     *

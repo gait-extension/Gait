@@ -475,6 +475,46 @@ export function execute(machine: IMachineState): boolean {
 
         machine.registers[regval] = numtoload;
 
+    } else if (instr === "SLL") {
+        // Shift Left Logical(32) - op2 is a shift COUNT computed via base+displacement
+        // arithmetic (no memory access), same as real hardware; only the low 6 bits matter.
+        // Zeros shift in from the right, bits shifted out the left are simply lost, and no
+        // condition code is set.
+        let shiftAmount = baseDisplacement(machine, op2) & 0x3F;
+        let value = BigInt.asUintN(32, machine.registers[op1.baseReg]);
+        machine.registers[op1.baseReg] = BigInt.asUintN(32, value << BigInt(shiftAmount));
+
+    } else if (instr === "SRL") {
+        // Shift Right Logical(32) - zeros shift in from the left, bits shifted out the right
+        // are lost. No condition code is set.
+        let shiftAmount = baseDisplacement(machine, op2) & 0x3F;
+        let value = BigInt.asUintN(32, machine.registers[op1.baseReg]);
+        machine.registers[op1.baseReg] = value >> BigInt(shiftAmount);
+
+    } else if (instr === "SLA") {
+        // Shift Left Algebraic(32) - the sign bit is preserved rather than shifted out; if a
+        // significant bit disagrees with the sign as it gets shifted past that position, it's a
+        // fixed-point overflow (CC=3). Shifting the true SIGNED value (not yet clipped to 32
+        // bits) and handing the unclipped result to setConditionArithmetic lets its own
+        // asIntN-mismatch check detect that overflow exactly, instead of manually tracking which
+        // bits crossed the sign position.
+        let shiftAmount = baseDisplacement(machine, op2) & 0x3F;
+        let signedVal = BigInt.asIntN(32, machine.registers[op1.baseReg]);
+        let fullResult = signedVal << BigInt(shiftAmount);
+        alu.setConditionArithmetic(fullResult, 32);
+        machine.registers[op1.baseReg] = BigInt.asUintN(32, fullResult);
+
+    } else if (instr === "SRA") {
+        // Shift Right Algebraic(32) - an arithmetic (sign-extending) right shift; BigInt's >>
+        // already does this correctly for negative values, including saturating to all-sign-bits
+        // for a shift count past the register's width. Right shifts can never overflow, so this
+        // always lands on CC 0/1/2.
+        let shiftAmount = baseDisplacement(machine, op2) & 0x3F;
+        let signedVal = BigInt.asIntN(32, machine.registers[op1.baseReg]);
+        let result = signedVal >> BigInt(shiftAmount);
+        alu.setConditionArithmetic(result, 32);
+        machine.registers[op1.baseReg] = BigInt.asUintN(32, result);
+
     } else if (instr === "DS") {
         machine.psw++;
         

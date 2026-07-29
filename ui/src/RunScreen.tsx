@@ -562,15 +562,18 @@ const REGISTER_CELL_MIN_WIDTH = 110;
 const REGISTER_COLUMN_STEPS = [8, 4, 2, 1];
 
 // Register values are 32-bit (4 bytes), unlike a single memory byte, so each display mode
-// needs its own max length/formatting: 8 hex digits, up to 10 decimal digits, 32 binary
-// digits, or 4 characters (one per byte, matching the same left-to-right MSB->LSB order the
-// hex string already reads in).
-const REGISTER_MODE_MAXLEN: Record<ByteMode, number> = { hex: 8, dec: 10, bin: 32, ascii: 4 };
+// needs its own max length/formatting: 8 hex digits, up to 11 decimal digits (10 for
+// -2147483648's digits, +1 for its sign), 32 binary digits, or 4 characters (one per byte,
+// matching the same left-to-right MSB->LSB order the hex string already reads in).
+const REGISTER_MODE_MAXLEN: Record<ByteMode, number> = { hex: 8, dec: 11, bin: 32, ascii: 4 };
 
 function formatRegister(mode: ByteMode, value: bigint): string {
     switch (mode) {
         case 'hex': return value.toString(16).toUpperCase().padStart(8, '0');
-        case 'dec': return value.toString(10);
+        // Registers are used with signed arithmetic throughout (AHI, S, SRA, ...) far more often
+        // than unsigned, so DEC mode shows the signed interpretation - a register holding what
+        // was computed as -5 reads as "-5" here, not as its raw unsigned bit pattern (4294967291).
+        case 'dec': return BigInt.asIntN(32, value).toString(10);
         case 'bin': return value.toString(2).padStart(32, '0');
         case 'ascii': {
             let s = '';
@@ -647,9 +650,13 @@ function RegisterCell(props: { index: number, mode: ByteMode }) {
             if (!/^[0-9A-F]*$/.test(raw)) return;
             value = raw.length ? parseInt(raw, 16) : 0;
         } else if (props.mode === 'dec') {
-            if (!/^[0-9]*$/.test(raw)) return;
-            if (raw.length && parseInt(raw, 10) > 0xFFFFFFFF) return;
-            value = raw.length ? parseInt(raw, 10) : 0;
+            // Signed range now that DEC mode displays/edits the signed interpretation - a leading
+            // "-" alone (mid-typing the smallest value) is allowed through as 0 for the moment,
+            // same as how an empty string is already treated elsewhere in this function.
+            if (!/^-?[0-9]*$/.test(raw)) return;
+            const parsed = (raw.length && raw !== '-') ? parseInt(raw, 10) : 0;
+            if (parsed > 0x7FFFFFFF || parsed < -0x80000000) return;
+            value = parsed;
         } else if (props.mode === 'bin') {
             if (!/^[01]*$/.test(raw)) return;
             value = raw.length ? parseInt(raw, 2) : 0;
@@ -774,7 +781,10 @@ function FieldsTable(props: { mode: ByteMode }) {
 // Formats a Fullword/Halfword's raw value per the fields hex/dec/bin toggle - `bits` pads the
 // binary form to the field's actual width (32 or 16).
 function formatFieldNumber(mode: ByteMode, raw: bigint, bits: number): string {
-    if (mode === 'dec') return raw.toString(10);
+    // A Fullword/Halfword conventionally holds a signed quantity in HLASM (that's the whole
+    // point of "F" vs "XL4"/"CL4"), so DEC mode shows the signed interpretation at the field's
+    // own width - a Fullword computed as -5 reads as "-5", not as 4294967291.
+    if (mode === 'dec') return BigInt.asIntN(bits, raw).toString(10);
     if (mode === 'bin') return raw.toString(2).padStart(bits, '0');
     return raw.toString(16).toUpperCase();
 }
@@ -839,9 +849,14 @@ function FieldsValueCell(props: { address: number, dstype: string, bytelength: n
     const isNumericType = props.dstype === 'Fullword' || props.dstype === 'Halfword';
     const bits = props.dstype === 'Fullword' ? 32 : 16;
     const maxValue = props.dstype === 'Fullword' ? 0xFFFFFFFF : 0xFFFF;
+    // DEC mode edits the SIGNED interpretation (a Fullword/Halfword conventionally holds a signed
+    // quantity in HLASM) - these are that type's signed range, used both to size the input and
+    // to validate what gets typed into it.
+    const minSigned = props.dstype === 'Fullword' ? -0x80000000 : -0x8000;
+    const maxSigned = props.dstype === 'Fullword' ? 0x7FFFFFFF : 0x7FFF;
     const maxLen = !isNumericType
         ? props.bytelength
-        : props.mode === 'dec' ? String(maxValue).length
+        : props.mode === 'dec' ? Math.max(String(minSigned).length, String(maxSigned).length)
         : props.mode === 'bin' ? bits
         : bits / 4;
 
@@ -870,9 +885,14 @@ function FieldsValueCell(props: { address: number, dstype: string, bytelength: n
         // their own non-hex display modes.
         let hexRaw: string;
         if (props.mode === 'dec') {
-            if (!/^[0-9]*$/.test(raw)) return;
-            if (raw.length && parseInt(raw, 10) > maxValue) return;
-            hexRaw = raw.length ? parseInt(raw, 10).toString(16) : '';
+            // A leading "-" alone (mid-typing the smallest value) is let through as 0 for now,
+            // same as an empty string already is below.
+            if (!/^-?[0-9]*$/.test(raw)) return;
+            const parsed = (raw.length && raw !== '-') ? parseInt(raw, 10) : 0;
+            if (parsed > maxSigned || parsed < minSigned) return;
+            // Converts the signed value to its unsigned bit pattern before handing it off as hex -
+            // setFieldValue writes raw bytes, it has no notion of "this hex string is negative".
+            hexRaw = BigInt.asUintN(bits, BigInt(parsed)).toString(16);
         } else if (props.mode === 'bin') {
             if (!/^[01]*$/.test(raw)) return;
             hexRaw = raw.length ? parseInt(raw, 2).toString(16) : '';
