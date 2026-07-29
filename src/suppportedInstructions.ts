@@ -57,10 +57,8 @@ export const formats: InstructionFormat[] = [
     },
     {
         formatName: "SS-b",
-        // Unlike SS-a (MVC/XC/CLC, where op2 always shares op1's length), the packed decimal
-        // instructions (ZAP/AP/SP/CP/MP/DP) let op1 and op2 carry independent field lengths -
-        // both operands need their own "base-displacement-length" so each resolves its own
-        // DSECT field's bytelength rather than inheriting op1's.
+        // Unlike SS-a (MVC/XC/CLC, where op2 shares op1's length), these two operands carry
+        // independent field lengths, each resolving its own DSECT field's bytelength.
         operandTypes:["base-displacement-length","base-displacement-length"],
         length: 6
     },

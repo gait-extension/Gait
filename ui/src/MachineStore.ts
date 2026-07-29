@@ -226,10 +226,8 @@ const useMachineStore = create<MachineStore>((_set, get) => {
                     }
                 } else if (dstype === 'Packed') {
                     // RunScreen.tsx already converts DEC/BIN/HEX input into this field's raw hex
-                    // bytes before calling here (DEC goes through packDecimal there, since a
-                    // signed decimal value's BCD byte layout isn't just its binary encoding) -
-                    // this is just a generic "write N raw bytes" like writeFullword/writeHalfword,
-                    // sized to whatever this field's own bytelength is.
+                    // bytes (DEC via packDecimal, since a signed value's BCD layout isn't just its
+                    // binary encoding) - this just writes them, sized to the field's own bytelength.
                     if (!/^[0-9a-fA-F]*$/.test(raw) || raw.length > bytelength * 2) return;
                     mem.writeSize(address, bytelength, raw.length ? BigInt('0x' + raw) : 0n);
                 } else {

@@ -16,12 +16,7 @@ const TEXT = '#CCCCCC';
 const MONO = "'Roboto Mono', Consolas, monospace";
 const UI_FONT = "'Inter', sans-serif";
 
-// Code panel syntax highlighting - each category gets its own distinct color: labels stay the
-// default white, instructions are blue, operands are a light green, numeric literals (X/F/B/P
-// types) are a distinct cyan-blue (NOT the same blue as instructions - they need to read as their
-// own category), quoted text (a C-type literal, or any other bare '...') reads as a string,
-// orange, and comments (full-line, or the trailing description after an instruction's operands)
-// are a darker olive green, distinct from plain operand text.
+// Code panel syntax highlighting colors, one per token category (see tokenizeCodeLine below).
 const SYNTAX_DEFAULT_COLOR = 'white';
 const SYNTAX_LABEL_COLOR = 'white';
 const SYNTAX_INSTRUCTION_COLOR = '#569CD6';
@@ -30,18 +25,13 @@ const SYNTAX_OPERAND_COLOR = '#B5CEA8';
 const SYNTAX_STRING_COLOR = '#CE9178';
 const SYNTAX_COMMENT_COLOR = '#6A9955';
 
-// Classic HLASM coding-form columns, drawn as vertical rules in the Code panel: 10 is the
-// traditional start of the operation field, 14 closes it off 4 bytes later (the width most
-// mnemonics fit within), 72 is the continuation-indicator column, and 80 is the historical
-// punch-card width limit. 1-indexed to match how columns are normally described; converted to
-// 0-indexed character offsets wherever they're actually used.
+// Classic HLASM coding-form columns, drawn as vertical rules in the Code panel: 10-14 is the
+// operation field, 72 is the continuation column, 80 is the punch-card width limit. 1-indexed;
+// converted to 0-indexed character offsets wherever actually used.
 const CODE_DIVIDER_COLUMNS = [10, 14, 72, 80];
-// Only 10/14 are guaranteed to render on every row (via padTokensForDividers below) - they're
-// close enough to the start of the line that virtually every real row already reaches that far
-// anyway, so padding for them is unnoticeable. 72/80 are deliberately NOT padded for: they only
-// show up wherever a row's REAL content already reaches that far (a long comment, say) - so they
-// never single-handedly force a horizontal scrollbar on a file where nothing actually reaches
-// that wide.
+// Only these are padded for (see padTokensForDividers) - close enough to line start that padding
+// is unnoticeable. 72/80 aren't padded for, so they never force a scrollbar on a file where
+// nothing actually reaches that wide - they just show up wherever real content already does.
 const CODE_GUARANTEED_DIVIDER_COLUMNS = [10, 14];
 const CODE_DIVIDER_COLOR = 'rgba(255,255,255,0.18)';
 
@@ -561,12 +551,9 @@ function CodePanel() {
 
 interface CodeToken { text: string; color: string; }
 
-// Picks out quoted literals within an operand/DC-value segment and colors them separately from
-// plain operand text: a numeric-radix type (X/F/B/P, e.g. =X'0000000F') reads as a literal (its
-// own cyan-blue, distinct from both instructions and plain operands), while a C-type or
-// bare-quoted string (=C'...', or a plain '...' like a TITLE statement's argument) reads as a
-// string (orange) - matching the reference coloring's split between "literal" and "anything in
-// quotes".
+// Picks out quoted literals within an operand/DC-value segment: a numeric-radix type (X/F/B/P,
+// e.g. =X'0000000F') is a literal, while a C-type or bare-quoted string (=C'...', or a plain
+// '...' like a TITLE statement's argument) is a string.
 function tokenizeOperandSegment(segment: string): CodeToken[] {
     const tokens: CodeToken[] = [];
     const literalRegex = /=?[A-Za-z]?'[^']*'/g;
@@ -588,15 +575,12 @@ function tokenizeOperandSegment(segment: string): CodeToken[] {
     return tokens;
 }
 
-// Lightweight, display-only tokenizer - approximates rather than replicates the real parser's
-// column/regex rules, purely to colorize the Code panel. A full-line comment (starts with '*',
-// same check csectParser/dsect_parser use) is entirely one color. Otherwise: the first
-// whitespace-free run is a label, but only if the line doesn't start with whitespace (a real
-// label must start in column 1); the next run is the instruction; and everything after that is
-// operands, up to the first 2+-space gap - matching this codebase's own demo-file convention of
-// padding operands out before a free-text description - after which the rest of the line is
-// treated as that description/comment rather than real operand syntax (so e.g. a stray
-// apostrophe in prose there never gets mistaken for a quoted literal).
+// Lightweight, display-only tokenizer for the Code panel - doesn't replicate the real parser's
+// rules. A line starting with '*' (same check csectParser/dsect_parser use) is one comment
+// color. Otherwise: a label only if the line doesn't start with whitespace (column 1), then the
+// instruction, then operands up to the first 2+-space gap (this codebase's demo-file convention
+// for separating operands from a free-text description) - everything past that gap is treated as
+// comment, so prose there never gets mistaken for a quoted literal.
 function tokenizeCodeLine(text: string): CodeToken[] {
     if (text[0] === '*') return [{ text, color: SYNTAX_COMMENT_COLOR }];
 
@@ -641,10 +625,9 @@ function tokenizeCodeLine(text: string): CodeToken[] {
 
 interface DividerToken extends CodeToken { dividerBefore: boolean; }
 
-// Splits tokens so a new piece always starts exactly at each divider column (0-indexed character
-// offset), flagging that piece to draw a vertical rule at its left edge. Since every row renders
-// in the same monospace font, a border placed this way lines up perfectly across every row purely
-// through character alignment - no pixel/font-metric measurement needed.
+// Splits tokens so a piece always starts exactly at each divider column (0-indexed offset),
+// flagged to draw a vertical rule at its left edge - lines up across every row purely through
+// character alignment, since all rows share the same monospace font.
 function splitTokensAtColumns(tokens: CodeToken[], boundaries: number[]): DividerToken[] {
     const boundarySet = new Set(boundaries);
     const pieces: DividerToken[] = [];
@@ -666,10 +649,8 @@ function splitTokensAtColumns(tokens: CodeToken[], boundaries: number[]): Divide
     return pieces;
 }
 
-// Ensures every row's tokens reach at least this many characters (padded with plain spaces) so
-// the guaranteed dividers (10/14) always have something to attach to, even on short lines -
-// deliberately NOT sized to cover 72/80 too, since padding every row out that far just to draw a
-// ruler would force a horizontal scrollbar on files where nothing actually reaches that wide.
+// Ensures every row reaches at least this many characters (padded with spaces) so the guaranteed
+// dividers always have something to attach to, even on short lines.
 const CODE_MIN_PAD_LENGTH = Math.max(...CODE_GUARANTEED_DIVIDER_COLUMNS);
 
 function padTokensForDividers(tokens: CodeToken[]): CodeToken[] {
@@ -981,8 +962,7 @@ function FieldsRow(props: { base: number, field: DSinterface, mem: Memory, mode:
         for (let i = 0; i < props.field.bytelength; i++) {
             bytes.push(Number(props.mem.readByte(fieldAddress + i)));
         }
-        // HEX/BIN show the field's raw underlying bytes (its actual BCD nibble layout) - unlike
-        // DEC, which is the only mode that has any notion of "this is a signed decimal value".
+        // HEX/BIN show the raw BCD bytes; only DEC decodes them as a signed value.
         if (props.mode === 'hex') {
             value = bytes.map(b => b.toString(16).toUpperCase().padStart(2, '0')).join('');
         } else if (props.mode === 'bin') {
@@ -991,9 +971,7 @@ function FieldsRow(props: { base: number, field: DSinterface, mem: Memory, mode:
             try {
                 value = unpackDecimal(bytes).toString(10);
             } catch {
-                // Malformed packed data (bad digit or sign nibble) - shown as '?' rather than
-                // throwing, since Memory/Fields panels render on every keystroke elsewhere too.
-                value = '?';
+                value = '?'; // malformed packed data (bad digit or sign nibble)
             }
         }
     } else {
@@ -1043,10 +1021,8 @@ function FieldsValueCell(props: { address: number, dstype: string, bytelength: n
     // to validate what gets typed into it.
     const minSigned = props.dstype === 'Fullword' ? -0x80000000 : -0x8000;
     const maxSigned = props.dstype === 'Fullword' ? 0x7FFFFFFF : 0x7FFF;
-    // Packed's DEC mode edits the signed decimal value (a `bytelength`-byte field holds up to
-    // (bytelength*2 - 1) digits, so `bytelength*2` leaves room for all of those plus a leading
-    // sign character) - HEX/BIN show/edit the field's raw underlying bytes instead, which is
-    // exactly bytelength*2 hex digits or bytelength*8 bits.
+    // Packed DEC: bytelength*2 fits its (bytelength*2 - 1) digits plus a sign char. HEX/BIN: raw
+    // byte width (bytelength*2 hex digits, or bytelength*8 bits).
     const maxLen = isPackedType
         ? (props.mode === 'bin' ? props.bytelength * 8 : props.bytelength * 2)
         : !isNumericType
@@ -1070,13 +1046,11 @@ function FieldsValueCell(props: { address: number, dstype: string, bytelength: n
         if (raw.length > maxLen) return;
 
         if (isPackedType) {
-            // setFieldValue always expects hex (raw bytes to write) - DEC mode is the odd one
-            // out here, since a signed decimal value has to go through packDecimal to become the
-            // field's actual BCD byte layout rather than a binary encoding of the number.
+            // setFieldValue always expects hex bytes to write - DEC goes through packDecimal
+            // first, since a signed value's BCD layout isn't just its binary encoding.
             let packedHex: string;
             if (props.mode === 'dec') {
-                // A lone leading "-" alone is let through (mid-typing the smallest value) as 0,
-                // same as Fullword/Halfword's dec mode below.
+                // A lone leading "-" is let through (mid-typing the smallest value) as 0.
                 if (!/^-?[0-9]*$/.test(raw)) return;
                 const parsed = (raw.length && raw !== '-') ? BigInt(raw) : 0n;
                 packedHex = packDecimal(parsed, props.bytelength).bytes

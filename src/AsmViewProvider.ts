@@ -77,11 +77,9 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
         return clone;
     }
 
-    // Captures everything an instruction could mutate, right before it runs - called once per
-    // execute() in both the Run loop and Step, and BEFORE touchedRegisters/memory.touched get
-    // cleared for that upcoming instruction. That ordering matters: at this point those sets
-    // still hold whatever the PREVIOUS instruction touched, which is exactly the highlight state
-    // that should reappear if this instruction is later undone via Step Back.
+    // Captures everything an instruction could mutate, right before it runs - called before
+    // touchedRegisters/memory.touched get cleared for that instruction, so the snapshot's touched
+    // sets still hold what the PREVIOUS instruction touched (restored on a later Step Back).
     private pushHistory() {
         this.stepHistory.push({
             registers: { ...this.machineState.registers },
@@ -99,13 +97,10 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
     }
 
     // Restores a snapshot captured by pushHistory. Register writes go through the same Proxy a
-    // forward Step/Run would use (assigning into the existing object, not replacing it, so the
-    // Proxy set up by trackRegisterWrites keeps working for future instructions) - so they'd
-    // normally show up as "touched"/highlighted, which doesn't make sense for a step BACKWARD;
-    // restoring the snapshot's own touched sets afterward (in place, not by reassigning - the
-    // Proxy/Memory instance both hold onto these exact Set objects) replaces that with the
-    // highlight state that genuinely applied at this point in history, rather than leaving it
-    // blank.
+    // forward Step/Run uses (assigning into the existing object, not replacing it), which would
+    // normally mark them touched/highlighted - restoring the snapshot's own touched sets
+    // afterward (in place, not by reassigning - the Proxy/Memory instance hold onto these exact
+    // Set objects) overrides that with the highlight state that actually applied here.
     private restoreSnapshot(snapshot: MachineSnapshot) {
         for (const reg of RegisterNames) {
             this.machineState.registers[reg] = snapshot.registers[reg];
@@ -318,10 +313,8 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
         try {
             this.interpret_dsect();
         } catch (e) {
-            // Unlike csectParser just below, this used to have no try/catch at all - any error
-            // here (e.g. a malformed DSECT) aborted interpret_code entirely before it ever reached
-            // updateUI(), leaving the webview showing whatever it had before (the black Welcome
-            // Screen, on a first load) with no visible error anywhere.
+            // Without this, an error here (e.g. a malformed DSECT) would abort interpret_code
+            // before updateUI() ever ran, leaving the webview stuck with no visible error.
             this.displayError(e as Error);
         }
         let [codePlaintext, startLine] = highlighted_section();
@@ -356,9 +349,7 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
 
         while (this.running && ranInstruction) {
             let wtoLen = this.machineState.wto.length;
-            // Must run before the clears below - pushHistory needs to see this instruction's
-            // as-yet-uncleared touched sets (i.e. what the PREVIOUS instruction touched) so a
-            // later Step Back can restore that highlight state instead of just blanking it.
+            // Must run before the clears below - see pushHistory's own comment.
             this.pushHistory();
             this.touchedRegisters.clear();
             this.machineState.memory.touched.clear();
@@ -405,7 +396,7 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
 
     //runner for when step button pressed
     public runInterpreterSBS() {
-        // Must run before the clears below - see the identical comment in runInterpreter().
+        // Must run before the clears below - see pushHistory's own comment.
         this.pushHistory();
         this.touchedRegisters.clear();
         this.machineState.memory.touched.clear();
@@ -463,21 +454,12 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
         // Splits lines from entire module text input
         let dsectPlaintext = get_entire_module();
         let dsectLines = dsectPlaintext.split("\n");
-        // One running byte-offset counter per DSECT (indexed the same as dsectParsed - always
-        // dsectParsed.length-1 for whichever DSECT is currently open), instead of a single counter
-        // shared across all of them - otherwise each DSECT's fields keep accumulating onto the
-        // SAME running total, and every DSECT ends up allocated a memory block sized to the
-        // combined length of every DSECT in the file instead of just its own.
-        //
-        // There used to be a separately-tracked `dsectcounter` index here, incremented once when a
-        // CSECT closed an open DSECT and again when a fresh DSECT began - but the CSECT-closing
-        // increment doesn't push a new dsectParsed/offsetCounters slot itself, it just assumes one
-        // will show up later when the next DSECT does. A DSECT placed before the CSECT (valid
-        // HLASM - a DSECT can appear anywhere, closed by another DSECT, a CSECT, or EOF) breaks
-        // that assumption whenever it isn't followed by another DSECT, leaving the counter pointing
-        // past the end of the array and crashing the allocation loop below on dsectParsed[i][0]
-        // being undefined. Deriving the index directly from the array's own length instead means
-        // it can never drift out of sync with what's actually been pushed.
+        // One running byte-offset counter per DSECT, indexed by dsectParsed.length-1 (the
+        // currently-open DSECT) rather than a single shared counter - otherwise every DSECT's
+        // fields would accumulate onto the same total instead of just its own. Deriving the index
+        // from the array's own length (instead of a separately-tracked counter) keeps it from ever
+        // pointing past what's actually been pushed, since a DSECT can be closed by another DSECT,
+        // a CSECT, or EOF in any order.
         let offsetCounters: number[] = [];
         let indsect = false;
 
@@ -496,14 +478,9 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
                 //do nothing here, just ignoring comments   
             }else{
 
-                // The third token is optional (not just its value, the whole `\s+token` bit) -
-                // a bare directive like `HFIBDEMO CSECT` with no operand at all otherwise fails
-                // to match this regex entirely, leaving tokens[1] undefined instead of "CSECT".
-                // That silently breaks the indsect=false reset below, which normally doesn't
-                // matter (indsect is already false by the time a CSECT with no operand is this
-                // reached in every file that puts its DSECTs after the CSECT) - but leaves indsect
-                // stuck true forever for a DSECT placed before such a CSECT, so real CSECT-body
-                // code afterward keeps getting misparsed as more DSECT fields.
+                // Third token is optional - a bare directive with no operand (e.g. `CSECT` alone)
+                // would otherwise fail to match at all, leaving tokens[1] undefined instead of
+                // "CSECT" and breaking the indsect=false reset below.
                 let temptokens = dsectLines[i].match(/^(\S+)?\s+(\S+)(?:\s+(\S+))?/) || [];
                 let tokens = temptokens.splice(1);
 

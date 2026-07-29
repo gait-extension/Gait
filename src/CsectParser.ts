@@ -63,14 +63,10 @@ export function csectParser(preCode: string[], codeSegment: string[], machineSta
     // declared once at the top (in what ends up as preCode once the user highlights just the
     // executable body) and used throughout - scan both halves before parsing any operands.
     let equates = buildEquates([...preCode, ...codeSegment]);
-    // op1/op2's catch-all (`-?\w+`) and the F-type literal (`=?F'-?\d+'`) both allow a leading
-    // minus - real signed decimal forms like `LHI R1,-5`, `AHI R2,-3`, or `A R4,=F'-2'` would
-    // otherwise fail to capture a second operand at all, silently dropping the whole line (the
-    // codeSegment loop below only treats a non-match as a hard error if the line has no
-    // whitespace anywhere in it, which is never true for a real instruction line). The P-type
-    // literal (`=?P'-?\d+'`) needs its own alternative here too - without it, something like
-    // `ZAP PACKA,=P'12345'` matches this regex fine overall (op2 is optional) but silently comes
-    // back with op2 undefined, which then fails downstream as "wrong number of operands".
+    // op1/op2's catch-all (`-?\w+`) and each typed literal (`=?[FP]'-?\d+'`) allow a leading minus,
+    // so signed forms like `LHI R1,-5` or `A R4,=F'-2'` capture as op2 correctly - since op2 is
+    // optional, a non-matching literal would otherwise leave it silently undefined instead of
+    // failing the match outright.
     let codeLineRegex = /^(?<label>\S+)?\s+(?<instr>\w+)\s+(?<op1>(?:R\d+|\d+\(\d+,R\d+\)|TEXT=\w+|-?\w+|\*))(?:,(?<op2>(?:R\d+|\d+(?:\(R\d+\))|=?C['"][^'"]+['"]|=?X'[0-9A-F]+'|=?B'[01]+'|=?F'-?\d+'|=?P'-?\d+'|-?\w+)))?/;
     for(let j = 0; j < preCode.length;j++){
         // Loop through code prior to selection to build USING list for highlighted code section
@@ -344,9 +340,8 @@ function parseOperand(operand: string, machine: IMachineState, curUsings: UsingE
             // Fixed point (Base 10)
             info.immediate = parseInt(operand1.groups?.constNum ?? '0',10);
         } else if (operand1.groups?.prefix === "P"){
-            // Packed decimal literal, e.g. =P'-45' - kept as a plain signed decimal value in
-            // `immediate` (not packed/unpacked bytes) since the packed instructions read it
-            // straight via BigInt(op.immediate), same as how =F'...' is consumed by A/S/M/D.
+            // Packed literal, e.g. =P'-45' - value stays a plain signed decimal in `immediate`;
+            // execute.ts reads it via BigInt(op.immediate), same as =F'...'.
             info.operandType = 'inline-const-packed';
             info.immediate = parseInt(operand1.groups?.constNum ?? '0',10);
         } else {

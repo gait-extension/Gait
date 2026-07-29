@@ -12,9 +12,8 @@ function baseDisplacement(machine: IMachineState, op: Operand) {
     return base + index + op.displacement + op.immediate;;
 }
 
-// Reads a packed decimal operand's signed value - either straight out of a =P'...' literal
-// (which just carries its decimal value in `immediate`, same as how =F'...' feeds A/S/M/D) or by
-// unpacking `op.length` bytes from memory (a DSECT field of type Packed).
+// Reads a packed decimal operand's signed value - a =P'...' literal's value is already in
+// `immediate` (same as =F'...'), otherwise unpacks `op.length` bytes from memory.
 function readPackedOperand(machine: IMachineState, op: Operand): bigint {
     if (op.operandType === 'inline-const-packed') {
         return BigInt(op.immediate);
@@ -38,8 +37,8 @@ function writePackedOperand(machine: IMachineState, op: Operand, value: bigint):
     return overflow;
 }
 
-// ZAP/AP/SP all set CC the same way: 3 (decimal overflow) takes priority over the result's sign,
-// matching real hardware - a truncated result's now-meaningless sign shouldn't be reported as 1/2.
+// ZAP/AP/SP's shared CC logic: overflow (3) takes priority over sign, since a truncated result's
+// sign is meaningless.
 function setPackedConditionCode(machine: IMachineState, value: bigint, overflow: boolean) {
     if (overflow) {
         machine.conditionCode = 3;
@@ -495,7 +494,7 @@ export function execute(machine: IMachineState): boolean {
         alu.doOperation(ALUOp.CMP, val1, val2, {bits: 64, signed: false});
 
     } else if (instr === "LHI") {
-        // Changed LHI to use alu to respect signing
+        // Sign-extends the 16-bit immediate to fill the whole register.
         const signExtended = alu.toSigned(BigInt(op2.immediate), 16);
         machine.registers[op1.baseReg] = BigInt.asUintN(32, signExtended);
 
@@ -514,28 +513,21 @@ export function execute(machine: IMachineState): boolean {
         machine.registers[regval] = numtoload;
 
     } else if (instr === "SLL") {
-        // Shift Left Logical(32) - op2 is a shift COUNT computed via base+displacement
-        // arithmetic (no memory access), same as real hardware; only the low 6 bits matter.
-        // Zeros shift in from the right, bits shifted out the left are simply lost, and no
-        // condition code is set.
+        // Logical left shift - zeros shift in, bits shifted out are lost. No CC.
         let shiftAmount = baseDisplacement(machine, op2) & 0x3F;
         let value = BigInt.asUintN(32, machine.registers[op1.baseReg]);
         machine.registers[op1.baseReg] = BigInt.asUintN(32, value << BigInt(shiftAmount));
 
     } else if (instr === "SRL") {
-        // Shift Right Logical(32) - zeros shift in from the left, bits shifted out the right
-        // are lost. No condition code is set.
+        // Logical right shift - zeros shift in, no sign extension, no CC.
         let shiftAmount = baseDisplacement(machine, op2) & 0x3F;
         let value = BigInt.asUintN(32, machine.registers[op1.baseReg]);
         machine.registers[op1.baseReg] = value >> BigInt(shiftAmount);
 
     } else if (instr === "SLA") {
-        // Shift Left Algebraic(32) - the sign bit is preserved rather than shifted out; if a
-        // significant bit disagrees with the sign as it gets shifted past that position, it's a
-        // fixed-point overflow (CC=3). Shifting the true SIGNED value (not yet clipped to 32
-        // bits) and handing the unclipped result to setConditionArithmetic lets its own
-        // asIntN-mismatch check detect that overflow exactly, instead of manually tracking which
-        // bits crossed the sign position.
+        // Algebraic left shift - sign bit is preserved; shifting a significant bit past it is a
+        // fixed-point overflow (CC=3). Shifting the unclipped signed value first lets
+        // setConditionArithmetic's own asIntN-mismatch check detect that overflow directly.
         let shiftAmount = baseDisplacement(machine, op2) & 0x3F;
         let signedVal = BigInt.asIntN(32, machine.registers[op1.baseReg]);
         let fullResult = signedVal << BigInt(shiftAmount);
@@ -543,10 +535,8 @@ export function execute(machine: IMachineState): boolean {
         machine.registers[op1.baseReg] = BigInt.asUintN(32, fullResult);
 
     } else if (instr === "SRA") {
-        // Shift Right Algebraic(32) - an arithmetic (sign-extending) right shift; BigInt's >>
-        // already does this correctly for negative values, including saturating to all-sign-bits
-        // for a shift count past the register's width. Right shifts can never overflow, so this
-        // always lands on CC 0/1/2.
+        // Algebraic right shift - sign-extending; BigInt's >> already does this for negatives.
+        // Never overflows, so CC is always 0/1/2.
         let shiftAmount = baseDisplacement(machine, op2) & 0x3F;
         let signedVal = BigInt.asIntN(32, machine.registers[op1.baseReg]);
         let result = signedVal >> BigInt(shiftAmount);
@@ -554,8 +544,7 @@ export function execute(machine: IMachineState): boolean {
         machine.registers[op1.baseReg] = BigInt.asUintN(32, result);
 
     } else if (instr === "ZAP") {
-        // Zero and Add Packed - op1 (the destination field) is entirely replaced by op2's
-        // value, re-packed to op1's OWN length, which may be shorter than op2's and overflow.
+        // op1 is entirely replaced by op2's value, re-packed to op1's own length.
         const value = readPackedOperand(machine, op2);
         const overflow = writePackedOperand(machine, op1, value);
         setPackedConditionCode(machine, value, overflow);
@@ -571,16 +560,13 @@ export function execute(machine: IMachineState): boolean {
         setPackedConditionCode(machine, result, overflow);
 
     } else if (instr === "CP") {
-        // Compare Packed - read-only, no write; CC is only ever 0 (equal), 1 (op1 low), or
-        // 2 (op1 high) since nothing is stored, so decimal overflow can't apply here.
+        // Read-only compare; CC is 0/1/2 only (no write, so overflow can't apply).
         const val1 = readPackedOperand(machine, op1);
         const val2 = readPackedOperand(machine, op2);
         machine.conditionCode = val1 === val2 ? 0 : (val1 < val2 ? 1 : 2);
 
     } else if (instr === "MP") {
-        // Multiply Packed - real hardware requires the multiplier (op2) field to be 1-8 bytes
-        // and strictly shorter than the multiplicand/product field (op1); violating that is a
-        // specification exception, not a runtime overflow. No condition code is set.
+        // Multiplier (op2) must be 1-8 bytes and shorter than op1. No CC.
         if (op2.length > 8 || op2.length >= op1.length) {
             throw new Error("ABEND S0C6. Specification exception.", { cause: "MP requires the multiplier field to be 1-8 bytes and shorter than the multiplicand field." });
         }
@@ -588,10 +574,8 @@ export function execute(machine: IMachineState): boolean {
         writePackedOperand(machine, op1, result);
 
     } else if (instr === "DP") {
-        // Divide Packed - divisor (op2) must be 1-8 bytes and shorter than the dividend field
-        // (op1), same specification-exception rule as MP. The quotient overwrites op1's
-        // high-order (op1.length - op2.length) bytes and the remainder overwrites its low-order
-        // op2.length bytes, matching real hardware's in-place result layout. No CC is set.
+        // Divisor (op2) must be 1-8 bytes and shorter than op1 (dividend). Quotient overwrites
+        // op1's high-order bytes, remainder its low-order bytes. No CC.
         if (op2.length > 8 || op2.length >= op1.length) {
             throw new Error("ABEND S0C6. Specification exception.", { cause: "DP requires the divisor field to be 1-8 bytes and shorter than the dividend field." });
         }
@@ -600,8 +584,7 @@ export function execute(machine: IMachineState): boolean {
         if (divisor === 0n) {
             throw new Error("ABEND S0C9. Decimal divide exception.", { cause: "Division by zero." });
         }
-        // BigInt division/remainder already truncate toward zero with the remainder taking the
-        // dividend's sign - exactly the convention real decimal divide uses.
+        // BigInt division truncates toward zero with the remainder taking the dividend's sign.
         const quotient = dividend / divisor;
         const remainder = dividend % divisor;
         const addr1 = baseDisplacement(machine, op1);
@@ -616,8 +599,7 @@ export function execute(machine: IMachineState): boolean {
         }
 
     } else if (instr === "PACK") {
-        // PACK converts zoned decimal (op2 - one digit per byte, EBCDIC-style) into packed
-        // decimal (op1). No condition code is set, matching real hardware.
+        // Zoned decimal (op2) to packed decimal (op1). No CC.
         const fromAddr = baseDisplacement(machine, op2);
         const zonedBytes: number[] = [];
         for (let i = 0; i < op2.length; i++) {
@@ -630,10 +612,8 @@ export function execute(machine: IMachineState): boolean {
         }
 
     } else if (instr === "UNPK") {
-        // UNPK converts packed decimal (op2) back into zoned decimal (op1). No condition code is
-        // set. The destination's rightmost byte ends up with the source's sign nibble as its
-        // zone (the classic zoned decimal "overpunch" - e.g. a positive result renders as a
-        // letter, not a digit, when the field is read back as EBCDIC text).
+        // Packed decimal (op2) to zoned decimal (op1). No CC. Destination's last byte gets the
+        // source's sign nibble as its zone (the "overpunch" - reads as a letter, not a digit).
         const fromAddr = baseDisplacement(machine, op2);
         const packedBytes: number[] = [];
         for (let i = 0; i < op2.length; i++) {
