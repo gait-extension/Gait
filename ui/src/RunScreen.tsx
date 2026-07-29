@@ -521,7 +521,7 @@ function CodePanel() {
                     {nextInstr?.codeLine.rawCode?.trim() || 'None'}
                 </span>
                 <span style={{ flex: 1 }}/>
-                <span style={{ color: 'white', fontSize: 10, fontFamily: UI_FONT, textTransform: 'uppercase' }}>CC:</span>
+                <span style={{ color: 'white', fontSize: 10, fontFamily: UI_FONT, textTransform: 'uppercase' }}>COND:</span>
                 <span style={{ background: '#333333', borderRadius: 2, color: accentTextColor, fontSize: 10, fontFamily: UI_FONT, padding: '2px 6px' }}>
                     {machine?.conditionCode ?? 0}
                 </span>
