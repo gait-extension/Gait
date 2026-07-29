@@ -16,6 +16,35 @@ const TEXT = '#CCCCCC';
 const MONO = "'Roboto Mono', Consolas, monospace";
 const UI_FONT = "'Inter', sans-serif";
 
+// Code panel syntax highlighting - each category gets its own distinct color: labels stay the
+// default white, instructions are blue, operands are a light green, numeric literals (X/F/B/P
+// types) are a distinct cyan-blue (NOT the same blue as instructions - they need to read as their
+// own category), quoted text (a C-type literal, or any other bare '...') reads as a string,
+// orange, and comments (full-line, or the trailing description after an instruction's operands)
+// are a darker olive green, distinct from plain operand text.
+const SYNTAX_DEFAULT_COLOR = 'white';
+const SYNTAX_LABEL_COLOR = 'white';
+const SYNTAX_INSTRUCTION_COLOR = '#569CD6';
+const SYNTAX_LITERAL_COLOR = '#4FC1FF';
+const SYNTAX_OPERAND_COLOR = '#B5CEA8';
+const SYNTAX_STRING_COLOR = '#CE9178';
+const SYNTAX_COMMENT_COLOR = '#6A9955';
+
+// Classic HLASM coding-form columns, drawn as vertical rules in the Code panel: 10 is the
+// traditional start of the operation field, 14 closes it off 4 bytes later (the width most
+// mnemonics fit within), 72 is the continuation-indicator column, and 80 is the historical
+// punch-card width limit. 1-indexed to match how columns are normally described; converted to
+// 0-indexed character offsets wherever they're actually used.
+const CODE_DIVIDER_COLUMNS = [10, 14, 72, 80];
+// Only 10/14 are guaranteed to render on every row (via padTokensForDividers below) - they're
+// close enough to the start of the line that virtually every real row already reaches that far
+// anyway, so padding for them is unnoticeable. 72/80 are deliberately NOT padded for: they only
+// show up wherever a row's REAL content already reaches that far (a long comment, say) - so they
+// never single-handedly force a horizontal scrollbar on a file where nothing actually reaches
+// that wide.
+const CODE_GUARANTEED_DIVIDER_COLUMNS = [10, 14];
+const CODE_DIVIDER_COLOR = 'rgba(255,255,255,0.18)';
+
 // How far the column/row split can be dragged toward either edge, as a fraction of the
 // grid's own size - keeps every pane from ever being resized down to nothing.
 const MIN_FRAC = 0.12;
@@ -530,6 +559,127 @@ function CodePanel() {
     );
 }
 
+interface CodeToken { text: string; color: string; }
+
+// Picks out quoted literals within an operand/DC-value segment and colors them separately from
+// plain operand text: a numeric-radix type (X/F/B/P, e.g. =X'0000000F') reads as a literal (its
+// own cyan-blue, distinct from both instructions and plain operands), while a C-type or
+// bare-quoted string (=C'...', or a plain '...' like a TITLE statement's argument) reads as a
+// string (orange) - matching the reference coloring's split between "literal" and "anything in
+// quotes".
+function tokenizeOperandSegment(segment: string): CodeToken[] {
+    const tokens: CodeToken[] = [];
+    const literalRegex = /=?[A-Za-z]?'[^']*'/g;
+    let lastIndex = 0;
+    let match: RegExpExecArray | null;
+    while ((match = literalRegex.exec(segment)) !== null) {
+        if (match.index > lastIndex) {
+            tokens.push({ text: segment.slice(lastIndex, match.index), color: SYNTAX_OPERAND_COLOR });
+        }
+        const literalText = match[0];
+        const typeChar = literalText.match(/[A-Za-z](?=')/)?.[0]?.toUpperCase();
+        const isNumericLiteral = typeChar === 'X' || typeChar === 'F' || typeChar === 'B' || typeChar === 'P';
+        tokens.push({ text: literalText, color: isNumericLiteral ? SYNTAX_LITERAL_COLOR : SYNTAX_STRING_COLOR });
+        lastIndex = literalRegex.lastIndex;
+    }
+    if (lastIndex < segment.length) {
+        tokens.push({ text: segment.slice(lastIndex), color: SYNTAX_OPERAND_COLOR });
+    }
+    return tokens;
+}
+
+// Lightweight, display-only tokenizer - approximates rather than replicates the real parser's
+// column/regex rules, purely to colorize the Code panel. A full-line comment (starts with '*',
+// same check csectParser/dsect_parser use) is entirely one color. Otherwise: the first
+// whitespace-free run is a label, but only if the line doesn't start with whitespace (a real
+// label must start in column 1); the next run is the instruction; and everything after that is
+// operands, up to the first 2+-space gap - matching this codebase's own demo-file convention of
+// padding operands out before a free-text description - after which the rest of the line is
+// treated as that description/comment rather than real operand syntax (so e.g. a stray
+// apostrophe in prose there never gets mistaken for a quoted literal).
+function tokenizeCodeLine(text: string): CodeToken[] {
+    if (text[0] === '*') return [{ text, color: SYNTAX_COMMENT_COLOR }];
+
+    const tokens: CodeToken[] = [];
+    let i = 0;
+    const isWs = (ch: string) => ch === ' ' || ch === '\t';
+    function readWhitespace(): string {
+        const start = i;
+        while (i < text.length && isWs(text[i])) i++;
+        return text.slice(start, i);
+    }
+    function readWord(): string {
+        const start = i;
+        while (i < text.length && !isWs(text[i])) i++;
+        return text.slice(start, i);
+    }
+
+    if (text.length > 0 && !isWs(text[0])) {
+        tokens.push({ text: readWord(), color: SYNTAX_LABEL_COLOR });
+    }
+    const ws1 = readWhitespace();
+    if (ws1) tokens.push({ text: ws1, color: SYNTAX_DEFAULT_COLOR });
+    if (i < text.length) {
+        tokens.push({ text: readWord(), color: SYNTAX_INSTRUCTION_COLOR });
+    }
+
+    const rest = text.slice(i);
+    const leadingWs = rest.match(/^\s*/)?.[0] ?? '';
+    const afterLeadingWs = rest.slice(leadingWs.length);
+    if (leadingWs) tokens.push({ text: leadingWs, color: SYNTAX_DEFAULT_COLOR });
+
+    const descMatch = afterLeadingWs.match(/\s{2,}/);
+    if (descMatch && descMatch.index !== undefined) {
+        tokens.push(...tokenizeOperandSegment(afterLeadingWs.slice(0, descMatch.index)));
+        tokens.push({ text: afterLeadingWs.slice(descMatch.index), color: SYNTAX_COMMENT_COLOR });
+    } else {
+        tokens.push(...tokenizeOperandSegment(afterLeadingWs));
+    }
+
+    return tokens;
+}
+
+interface DividerToken extends CodeToken { dividerBefore: boolean; }
+
+// Splits tokens so a new piece always starts exactly at each divider column (0-indexed character
+// offset), flagging that piece to draw a vertical rule at its left edge. Since every row renders
+// in the same monospace font, a border placed this way lines up perfectly across every row purely
+// through character alignment - no pixel/font-metric measurement needed.
+function splitTokensAtColumns(tokens: CodeToken[], boundaries: number[]): DividerToken[] {
+    const boundarySet = new Set(boundaries);
+    const pieces: DividerToken[] = [];
+    let pos = 0;
+
+    for (const token of tokens) {
+        let remaining = token.text;
+        let localStart = pos;
+        while (remaining.length > 0) {
+            const nextBoundary = boundaries.find(b => b > localStart && b < localStart + remaining.length);
+            const cutLen = nextBoundary === undefined ? remaining.length : nextBoundary - localStart;
+            pieces.push({ text: remaining.slice(0, cutLen), color: token.color, dividerBefore: boundarySet.has(localStart) });
+            remaining = remaining.slice(cutLen);
+            localStart += cutLen;
+        }
+        pos = localStart;
+    }
+
+    return pieces;
+}
+
+// Ensures every row's tokens reach at least this many characters (padded with plain spaces) so
+// the guaranteed dividers (10/14) always have something to attach to, even on short lines -
+// deliberately NOT sized to cover 72/80 too, since padding every row out that far just to draw a
+// ruler would force a horizontal scrollbar on files where nothing actually reaches that wide.
+const CODE_MIN_PAD_LENGTH = Math.max(...CODE_GUARANTEED_DIVIDER_COLUMNS);
+
+function padTokensForDividers(tokens: CodeToken[]): CodeToken[] {
+    const totalLength = tokens.reduce((sum, t) => sum + t.text.length, 0);
+    if (totalLength >= CODE_MIN_PAD_LENGTH) return tokens;
+    return [...tokens, { text: ' '.repeat(CODE_MIN_PAD_LENGTH - totalLength), color: SYNTAX_DEFAULT_COLOR }];
+}
+
+const CODE_DIVIDER_OFFSETS = CODE_DIVIDER_COLUMNS.map(col => col - 1);
+
 function CodeLineRow(props: { lineNum: number, text: string, highlighted: boolean, accentColor: string, rowRef?: RefObject<HTMLDivElement | null>, hasBreakpoint: boolean, onToggleBreakpoint: () => void }) {
     // The highlighted line's background IS the accent color, so its text needs to pick
     // whichever of black/white actually contrasts with that specific color - a bright preset
@@ -557,7 +707,19 @@ function CodeLineRow(props: { lineNum: number, text: string, highlighted: boolea
                     {props.lineNum}
                 </div>
             </div>
-            <div style={{ color: props.highlighted ? highlightedTextColor : 'white', fontFamily: MONO, fontSize: 12, lineHeight: '22px', whiteSpace: 'pre' }}>{props.text}</div>
+            <div style={{ fontFamily: MONO, fontSize: 12, lineHeight: '22px', whiteSpace: 'pre' }}>
+                {splitTokensAtColumns(padTokensForDividers(tokenizeCodeLine(props.text)), CODE_DIVIDER_OFFSETS).map((piece, idx) => (
+                    <span
+                        key={idx}
+                        style={{
+                            color: props.highlighted ? highlightedTextColor : piece.color,
+                            borderLeft: piece.dividerBefore ? `1px solid ${CODE_DIVIDER_COLOR}` : undefined,
+                        }}
+                    >
+                        {piece.text}
+                    </span>
+                ))}
+            </div>
         </div>
     );
 }
