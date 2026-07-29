@@ -454,12 +454,9 @@ export function execute(machine: IMachineState): boolean {
         alu.doOperation(ALUOp.CMP, val1, val2, {bits: 64, signed: false});
 
     } else if (instr === "LHI") {
-        const reg = machine.registers[op1.baseReg];
-        const value = BigInt(op2.immediate);
-        let maskedValue = reg & 0xFFFF0000n; 
-        maskedValue |= value;
-
-        machine.registers[op1.baseReg] = maskedValue;
+        // Changed LHI to use alu to respect signing
+        const signExtended = alu.toSigned(BigInt(op2.immediate), 16);
+        machine.registers[op1.baseReg] = BigInt.asUintN(32, signExtended);
 
     } else if (instr === "LA") {
         console.log("Reading ", op2);

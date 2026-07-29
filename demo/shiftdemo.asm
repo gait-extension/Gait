@@ -16,7 +16,7 @@ SHIFTDEMO CSECT
 SHIFTDEMO AMODE 31
 SHIFTDEMO RMODE ANY
 *
-         USING WTODSECT,10
+        USING WTODSECT,10
 *
 * Test 1: SLL (Shift Left Logical) - zeros shift in from the right,
 * bits shifted out the left are simply lost. No sign handling, no
@@ -65,7 +65,7 @@ SHIFTDEMO RMODE ANY
          A     7,=X'00000010'     R7 = X'00000010' (16)
          SRA   7,2                R7 = X'00000004' (4)
 *
-         MVC   WTOTEXT,=C'Shift tests complete - check R2-R7 in HEX mode'
+         MVC   WTOTEXT,=C'Shift tests complete check R2-R7 in HEX mode'
          LHI   1,46
          STH   1,WTOLEN
          WTO   TEXT=WTOPARM
