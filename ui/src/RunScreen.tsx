@@ -6,6 +6,7 @@ import { RegisterName, getCurrentLineIdx } from '../../src/IMachineState';
 import { DSinterface } from '../../src/ParserInterfaces';
 import Memory from '../../src/Memory';
 import { asciiToEbcdic, ebcdicToAscii } from '../../src/Ebcdic';
+import { packDecimal, unpackDecimal } from '../../src/Packed';
 
 const PANEL_BG = '#1E1E1E';
 const TABLE_HEADER_BG = '#252526';
@@ -519,6 +520,11 @@ function CodePanel() {
                 <span style={{ background: '#333333', borderRadius: 2, color: accentTextColor, fontSize: 10, fontFamily: UI_FONT, padding: '2px 6px' }}>
                     {nextInstr?.codeLine.rawCode?.trim() || 'None'}
                 </span>
+                <span style={{ flex: 1 }}/>
+                <span style={{ color: 'white', fontSize: 10, fontFamily: UI_FONT, textTransform: 'uppercase' }}>CC:</span>
+                <span style={{ background: '#333333', borderRadius: 2, color: accentTextColor, fontSize: 10, fontFamily: UI_FONT, padding: '2px 6px' }}>
+                    {machine?.conditionCode ?? 0}
+                </span>
             </PanelFooter>
         </PanelFrame>
     );
@@ -808,6 +814,26 @@ function FieldsRow(props: { base: number, field: DSinterface, mem: Memory, mode:
             if (byte === 0) break; // 0x00 is unchanged by the EBCDIC codec, so this still works as a terminator
             value += String.fromCharCode(ebcdicToAscii(byte));
         }
+    } else if (type === 'Packed') {
+        const bytes: number[] = [];
+        for (let i = 0; i < props.field.bytelength; i++) {
+            bytes.push(Number(props.mem.readByte(fieldAddress + i)));
+        }
+        // HEX/BIN show the field's raw underlying bytes (its actual BCD nibble layout) - unlike
+        // DEC, which is the only mode that has any notion of "this is a signed decimal value".
+        if (props.mode === 'hex') {
+            value = bytes.map(b => b.toString(16).toUpperCase().padStart(2, '0')).join('');
+        } else if (props.mode === 'bin') {
+            value = bytes.map(b => b.toString(2).padStart(8, '0')).join('');
+        } else {
+            try {
+                value = unpackDecimal(bytes).toString(10);
+            } catch {
+                // Malformed packed data (bad digit or sign nibble) - shown as '?' rather than
+                // throwing, since Memory/Fields panels render on every keystroke elsewhere too.
+                value = '?';
+            }
+        }
     } else {
         return null;
     }
@@ -847,6 +873,7 @@ function FieldsValueCell(props: { address: number, dstype: string, bytelength: n
     // Fullword/Halfword are the only types this hex/dec/bin toggle applies to - Character
     // Length is always free text, unaffected by it.
     const isNumericType = props.dstype === 'Fullword' || props.dstype === 'Halfword';
+    const isPackedType = props.dstype === 'Packed';
     const bits = props.dstype === 'Fullword' ? 32 : 16;
     const maxValue = props.dstype === 'Fullword' ? 0xFFFFFFFF : 0xFFFF;
     // DEC mode edits the SIGNED interpretation (a Fullword/Halfword conventionally holds a signed
@@ -854,7 +881,13 @@ function FieldsValueCell(props: { address: number, dstype: string, bytelength: n
     // to validate what gets typed into it.
     const minSigned = props.dstype === 'Fullword' ? -0x80000000 : -0x8000;
     const maxSigned = props.dstype === 'Fullword' ? 0x7FFFFFFF : 0x7FFF;
-    const maxLen = !isNumericType
+    // Packed's DEC mode edits the signed decimal value (a `bytelength`-byte field holds up to
+    // (bytelength*2 - 1) digits, so `bytelength*2` leaves room for all of those plus a leading
+    // sign character) - HEX/BIN show/edit the field's raw underlying bytes instead, which is
+    // exactly bytelength*2 hex digits or bytelength*8 bits.
+    const maxLen = isPackedType
+        ? (props.mode === 'bin' ? props.bytelength * 8 : props.bytelength * 2)
+        : !isNumericType
         ? props.bytelength
         : props.mode === 'dec' ? Math.max(String(minSigned).length, String(maxSigned).length)
         : props.mode === 'bin' ? bits
@@ -873,6 +906,31 @@ function FieldsValueCell(props: { address: number, dstype: string, bytelength: n
     const onChange = (evt: ChangeEvent<HTMLInputElement>) => {
         let raw = evt.target.value;
         if (raw.length > maxLen) return;
+
+        if (isPackedType) {
+            // setFieldValue always expects hex (raw bytes to write) - DEC mode is the odd one
+            // out here, since a signed decimal value has to go through packDecimal to become the
+            // field's actual BCD byte layout rather than a binary encoding of the number.
+            let packedHex: string;
+            if (props.mode === 'dec') {
+                // A lone leading "-" alone is let through (mid-typing the smallest value) as 0,
+                // same as Fullword/Halfword's dec mode below.
+                if (!/^-?[0-9]*$/.test(raw)) return;
+                const parsed = (raw.length && raw !== '-') ? BigInt(raw) : 0n;
+                packedHex = packDecimal(parsed, props.bytelength).bytes
+                    .map(b => b.toString(16).toUpperCase().padStart(2, '0')).join('');
+            } else if (props.mode === 'bin') {
+                if (!/^[01]*$/.test(raw)) return;
+                packedHex = raw.length ? BigInt('0b' + raw).toString(16).toUpperCase() : '';
+            } else {
+                raw = raw.toUpperCase();
+                if (!/^[0-9A-F]*$/.test(raw)) return;
+                packedHex = raw;
+            }
+            setText(raw);
+            setFieldValue(props.address, props.dstype, props.bytelength, packedHex);
+            return;
+        }
 
         if (!isNumericType) {
             setText(raw);
@@ -908,7 +966,7 @@ function FieldsValueCell(props: { address: number, dstype: string, bytelength: n
 
     return (
         <div style={{ display: 'flex', alignItems: 'center' }}>
-            {isNumericType && props.mode === 'hex' && <span style={{ color: DIM, fontFamily: MONO, fontSize: 12, paddingLeft: 4 }}>0x</span>}
+            {(isNumericType || isPackedType) && props.mode === 'hex' && <span style={{ color: DIM, fontFamily: MONO, fontSize: 12, paddingLeft: 4 }}>0x</span>}
             <input
                 value={text}
                 onChange={onChange}

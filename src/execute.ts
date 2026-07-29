@@ -3,12 +3,53 @@ import * as vscode from 'vscode';
 import { Operand } from "./ParserInterfaces";
 import ALU, { ALUOp } from "./ALU";
 import { asciiToEbcdic, ebcdicToAscii } from "./Ebcdic";
+import { packDecimal, unpackDecimal, zonedToPacked, packedToZoned } from "./Packed";
 
 function baseDisplacement(machine: IMachineState, op: Operand) {
     let base = (op.baseReg === 'R0') ? 0 : Number(machine.registers[op.baseReg]);
     let index = ((op.indexReg || 'R0') === 'R0') ? 0 : Number(machine.registers[op.indexReg]);
-    
+
     return base + index + op.displacement + op.immediate;;
+}
+
+// Reads a packed decimal operand's signed value - either straight out of a =P'...' literal
+// (which just carries its decimal value in `immediate`, same as how =F'...' feeds A/S/M/D) or by
+// unpacking `op.length` bytes from memory (a DSECT field of type Packed).
+function readPackedOperand(machine: IMachineState, op: Operand): bigint {
+    if (op.operandType === 'inline-const-packed') {
+        return BigInt(op.immediate);
+    }
+    const addr = baseDisplacement(machine, op);
+    const bytes: number[] = [];
+    for (let i = 0; i < op.length; i++) {
+        bytes.push(Number(machine.memory.readByte(addr + i)));
+    }
+    return unpackDecimal(bytes);
+}
+
+// Packs `value` into `op.length` bytes and writes it to op's memory field. Returns whether the
+// value overflowed that field (high-order digits were dropped), so callers can set CC 3.
+function writePackedOperand(machine: IMachineState, op: Operand, value: bigint): boolean {
+    const addr = baseDisplacement(machine, op);
+    const { bytes, overflow } = packDecimal(value, op.length);
+    for (let i = 0; i < bytes.length; i++) {
+        machine.memory.writeByte(addr + i, bytes[i]);
+    }
+    return overflow;
+}
+
+// ZAP/AP/SP all set CC the same way: 3 (decimal overflow) takes priority over the result's sign,
+// matching real hardware - a truncated result's now-meaningless sign shouldn't be reported as 1/2.
+function setPackedConditionCode(machine: IMachineState, value: bigint, overflow: boolean) {
+    if (overflow) {
+        machine.conditionCode = 3;
+    } else if (value === 0n) {
+        machine.conditionCode = 0;
+    } else if (value < 0n) {
+        machine.conditionCode = 1;
+    } else {
+        machine.conditionCode = 2;
+    }
 }
 
 
@@ -511,6 +552,98 @@ export function execute(machine: IMachineState): boolean {
         let result = signedVal >> BigInt(shiftAmount);
         alu.setConditionArithmetic(result, 32);
         machine.registers[op1.baseReg] = BigInt.asUintN(32, result);
+
+    } else if (instr === "ZAP") {
+        // Zero and Add Packed - op1 (the destination field) is entirely replaced by op2's
+        // value, re-packed to op1's OWN length, which may be shorter than op2's and overflow.
+        const value = readPackedOperand(machine, op2);
+        const overflow = writePackedOperand(machine, op1, value);
+        setPackedConditionCode(machine, value, overflow);
+
+    } else if (instr === "AP") {
+        const result = readPackedOperand(machine, op1) + readPackedOperand(machine, op2);
+        const overflow = writePackedOperand(machine, op1, result);
+        setPackedConditionCode(machine, result, overflow);
+
+    } else if (instr === "SP") {
+        const result = readPackedOperand(machine, op1) - readPackedOperand(machine, op2);
+        const overflow = writePackedOperand(machine, op1, result);
+        setPackedConditionCode(machine, result, overflow);
+
+    } else if (instr === "CP") {
+        // Compare Packed - read-only, no write; CC is only ever 0 (equal), 1 (op1 low), or
+        // 2 (op1 high) since nothing is stored, so decimal overflow can't apply here.
+        const val1 = readPackedOperand(machine, op1);
+        const val2 = readPackedOperand(machine, op2);
+        machine.conditionCode = val1 === val2 ? 0 : (val1 < val2 ? 1 : 2);
+
+    } else if (instr === "MP") {
+        // Multiply Packed - real hardware requires the multiplier (op2) field to be 1-8 bytes
+        // and strictly shorter than the multiplicand/product field (op1); violating that is a
+        // specification exception, not a runtime overflow. No condition code is set.
+        if (op2.length > 8 || op2.length >= op1.length) {
+            throw new Error("ABEND S0C6. Specification exception.", { cause: "MP requires the multiplier field to be 1-8 bytes and shorter than the multiplicand field." });
+        }
+        const result = readPackedOperand(machine, op1) * readPackedOperand(machine, op2);
+        writePackedOperand(machine, op1, result);
+
+    } else if (instr === "DP") {
+        // Divide Packed - divisor (op2) must be 1-8 bytes and shorter than the dividend field
+        // (op1), same specification-exception rule as MP. The quotient overwrites op1's
+        // high-order (op1.length - op2.length) bytes and the remainder overwrites its low-order
+        // op2.length bytes, matching real hardware's in-place result layout. No CC is set.
+        if (op2.length > 8 || op2.length >= op1.length) {
+            throw new Error("ABEND S0C6. Specification exception.", { cause: "DP requires the divisor field to be 1-8 bytes and shorter than the dividend field." });
+        }
+        const dividend = readPackedOperand(machine, op1);
+        const divisor = readPackedOperand(machine, op2);
+        if (divisor === 0n) {
+            throw new Error("ABEND S0C9. Decimal divide exception.", { cause: "Division by zero." });
+        }
+        // BigInt division/remainder already truncate toward zero with the remainder taking the
+        // dividend's sign - exactly the convention real decimal divide uses.
+        const quotient = dividend / divisor;
+        const remainder = dividend % divisor;
+        const addr1 = baseDisplacement(machine, op1);
+        const quotientLength = op1.length - op2.length;
+        const { bytes: quotientBytes } = packDecimal(quotient, quotientLength);
+        const { bytes: remainderBytes } = packDecimal(remainder, op2.length);
+        for (let i = 0; i < quotientBytes.length; i++) {
+            machine.memory.writeByte(addr1 + i, quotientBytes[i]);
+        }
+        for (let i = 0; i < remainderBytes.length; i++) {
+            machine.memory.writeByte(addr1 + quotientLength + i, remainderBytes[i]);
+        }
+
+    } else if (instr === "PACK") {
+        // PACK converts zoned decimal (op2 - one digit per byte, EBCDIC-style) into packed
+        // decimal (op1). No condition code is set, matching real hardware.
+        const fromAddr = baseDisplacement(machine, op2);
+        const zonedBytes: number[] = [];
+        for (let i = 0; i < op2.length; i++) {
+            zonedBytes.push(Number(machine.memory.readByte(fromAddr + i)));
+        }
+        const packedBytes = zonedToPacked(zonedBytes, op1.length);
+        const toAddr = baseDisplacement(machine, op1);
+        for (let i = 0; i < packedBytes.length; i++) {
+            machine.memory.writeByte(toAddr + i, packedBytes[i]);
+        }
+
+    } else if (instr === "UNPK") {
+        // UNPK converts packed decimal (op2) back into zoned decimal (op1). No condition code is
+        // set. The destination's rightmost byte ends up with the source's sign nibble as its
+        // zone (the classic zoned decimal "overpunch" - e.g. a positive result renders as a
+        // letter, not a digit, when the field is read back as EBCDIC text).
+        const fromAddr = baseDisplacement(machine, op2);
+        const packedBytes: number[] = [];
+        for (let i = 0; i < op2.length; i++) {
+            packedBytes.push(Number(machine.memory.readByte(fromAddr + i)));
+        }
+        const zonedBytes = packedToZoned(packedBytes, op1.length);
+        const toAddr = baseDisplacement(machine, op1);
+        for (let i = 0; i < zonedBytes.length; i++) {
+            machine.memory.writeByte(toAddr + i, zonedBytes[i]);
+        }
 
     } else if (instr === "DS") {
         machine.psw++;

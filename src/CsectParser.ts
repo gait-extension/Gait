@@ -67,8 +67,11 @@ export function csectParser(preCode: string[], codeSegment: string[], machineSta
     // minus - real signed decimal forms like `LHI R1,-5`, `AHI R2,-3`, or `A R4,=F'-2'` would
     // otherwise fail to capture a second operand at all, silently dropping the whole line (the
     // codeSegment loop below only treats a non-match as a hard error if the line has no
-    // whitespace anywhere in it, which is never true for a real instruction line).
-    let codeLineRegex = /^(?<label>\S+)?\s+(?<instr>\w+)\s+(?<op1>(?:R\d+|\d+\(\d+,R\d+\)|TEXT=\w+|-?\w+|\*))(?:,(?<op2>(?:R\d+|\d+(?:\(R\d+\))|=?C['"][^'"]+['"]|=?X'[0-9A-F]+'|=?B'[01]+'|=?F'-?\d+'|-?\w+)))?/;
+    // whitespace anywhere in it, which is never true for a real instruction line). The P-type
+    // literal (`=?P'-?\d+'`) needs its own alternative here too - without it, something like
+    // `ZAP PACKA,=P'12345'` matches this regex fine overall (op2 is optional) but silently comes
+    // back with op2 undefined, which then fails downstream as "wrong number of operands".
+    let codeLineRegex = /^(?<label>\S+)?\s+(?<instr>\w+)\s+(?<op1>(?:R\d+|\d+\(\d+,R\d+\)|TEXT=\w+|-?\w+|\*))(?:,(?<op2>(?:R\d+|\d+(?:\(R\d+\))|=?C['"][^'"]+['"]|=?X'[0-9A-F]+'|=?B'[01]+'|=?F'-?\d+'|=?P'-?\d+'|-?\w+)))?/;
     for(let j = 0; j < preCode.length;j++){
         // Loop through code prior to selection to build USING list for highlighted code section
         let thisLine: string = preCode[j];
@@ -290,7 +293,7 @@ function parseOperand(operand: string, machine: IMachineState, curUsings: UsingE
     let mvcRegex = /^(?<displace>\d+)\((?<length>\d+),(?<reg>\w+)\)/;
     let dispReg = /^(?<displace>\d+)\((?<reg>\w+)\)/;
     let inlineConstStr = /^=C["'](?<constStr>[^']+)["']/;
-    let inlineConstNum = /^=(?<prefix>[BFX])'(?<constNum>[^']+)'/;
+    let inlineConstNum = /^=(?<prefix>[BFXP])'(?<constNum>[^']+)'/;
     let literalCReg = /^C'(?<char>\d+)'/;
     // Allows a leading minus so plain signed immediates (e.g. `AHI R2,-3`) resolve correctly -
     // parseInt already handles the sign once the regex actually captures it.
@@ -339,6 +342,12 @@ function parseOperand(operand: string, machine: IMachineState, curUsings: UsingE
             info.immediate = parseInt(operand1.groups?.constNum ?? '0',2);
         } else if (operand1.groups?.prefix === "F"){
             // Fixed point (Base 10)
+            info.immediate = parseInt(operand1.groups?.constNum ?? '0',10);
+        } else if (operand1.groups?.prefix === "P"){
+            // Packed decimal literal, e.g. =P'-45' - kept as a plain signed decimal value in
+            // `immediate` (not packed/unpacked bytes) since the packed instructions read it
+            // straight via BigInt(op.immediate), same as how =F'...' is consumed by A/S/M/D.
+            info.operandType = 'inline-const-packed';
             info.immediate = parseInt(operand1.groups?.constNum ?? '0',10);
         } else {
             // Hexadecimal (Base 16)

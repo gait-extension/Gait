@@ -56,6 +56,15 @@ export const formats: InstructionFormat[] = [
         length: 6
     },
     {
+        formatName: "SS-b",
+        // Unlike SS-a (MVC/XC/CLC, where op2 always shares op1's length), the packed decimal
+        // instructions (ZAP/AP/SP/CP/MP/DP) let op1 and op2 carry independent field lengths -
+        // both operands need their own "base-displacement-length" so each resolves its own
+        // DSECT field's bytelength rather than inheriting op1's.
+        operandTypes:["base-displacement-length","base-displacement-length"],
+        length: 6
+    },
+    {
         formatName: "RI-a",
         operandTypes:["register","immediate"],
         length: 4
@@ -381,6 +390,46 @@ export const supportedInstructions: InstructionSpec[] = [
         mnemonic: "SRA",
         name: "Shift Right Algebraic(32)",
         format: findFormat("RS-a"),
+    },
+    {
+        mnemonic: "ZAP",
+        name: "Zero and Add Packed",
+        format: findFormat("SS-b"),
+    },
+    {
+        mnemonic: "AP",
+        name: "Add Packed",
+        format: findFormat("SS-b"),
+    },
+    {
+        mnemonic: "SP",
+        name: "Subtract Packed",
+        format: findFormat("SS-b"),
+    },
+    {
+        mnemonic: "CP",
+        name: "Compare Packed",
+        format: findFormat("SS-b"),
+    },
+    {
+        mnemonic: "MP",
+        name: "Multiply Packed",
+        format: findFormat("SS-b"),
+    },
+    {
+        mnemonic: "DP",
+        name: "Divide Packed",
+        format: findFormat("SS-b"),
+    },
+    {
+        mnemonic: "PACK",
+        name: "Pack (zoned -> packed decimal)",
+        format: findFormat("SS-b"),
+    },
+    {
+        mnemonic: "UNPK",
+        name: "Unpack (packed -> zoned decimal)",
+        format: findFormat("SS-b"),
     }
 
     /*

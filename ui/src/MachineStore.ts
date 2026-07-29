@@ -224,6 +224,14 @@ const useMachineStore = create<MachineStore>((_set, get) => {
                         // converting; the zero-fill padding for unused trailing bytes is unchanged.
                         mem.writeByte(address + i, i < raw.length ? asciiToEbcdic(raw.charCodeAt(i)) : 0);
                     }
+                } else if (dstype === 'Packed') {
+                    // RunScreen.tsx already converts DEC/BIN/HEX input into this field's raw hex
+                    // bytes before calling here (DEC goes through packDecimal there, since a
+                    // signed decimal value's BCD byte layout isn't just its binary encoding) -
+                    // this is just a generic "write N raw bytes" like writeFullword/writeHalfword,
+                    // sized to whatever this field's own bytelength is.
+                    if (!/^[0-9a-fA-F]*$/.test(raw) || raw.length > bytelength * 2) return;
+                    mem.writeSize(address, bytelength, raw.length ? BigInt('0x' + raw) : 0n);
                 } else {
                     return;
                 }

@@ -97,6 +97,29 @@ export function dsect_parser(dsectLine: string, offsetCounter: number): DSinterf
             return DSobj;
 
         }
+        //case for packed decimal:
+        else if(tokens[2]?.includes("PL")){
+            //packed decimal (has a length, no default - PL always requires an explicit length)
+            let PLtokens = tokens[2].match(/(\d+)?PL(\d+)/) || [];
+
+            //case where there is no multiplier
+            if (Number.isNaN(Number(PLtokens[1]))){
+                PLtokens[1] = String(1);
+            }
+
+            let DSobj: DSinterface = {
+                Name: tokens[0] || '',
+                DStype: 'Packed',
+                length: Number(PLtokens[2]),
+                multiplier: Number(PLtokens[1]),
+                bytelength: (Number(PLtokens[1]) * Number(PLtokens[2])),
+                offset: offsetCounter,
+                isDC: false
+            };
+
+            return DSobj;
+
+        }
         //case for double:
         else if(tokens[2]?.includes("D")){
             //double (only has multiplier, length of 8 bytes)

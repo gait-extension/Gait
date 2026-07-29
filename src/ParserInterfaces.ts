@@ -27,8 +27,8 @@ export interface Instruction {
 /**
  * OperandType for any machine instruction operand - this is determined by the instruction format (usually)
  */
-export type OperandType = "register" | "base-displacement" | "base-displacement-length" | "immediate" | "inline-const-str" | 
-                          "inline-const-num";  //Operand type
+export type OperandType = "register" | "base-displacement" | "base-displacement-length" | "immediate" | "inline-const-str" |
+                          "inline-const-num" | "inline-const-packed";  //Operand type
 
 /**
  * Real instruction operand -- All operands ultimately resolve to:
