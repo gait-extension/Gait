@@ -110,7 +110,7 @@ function WelcomeScreen() {
                     alt="21CS Logo"
                 />
                 <div style={{ color: '#666666', fontSize: fluid(11, 16), fontFamily: 'Inter, sans-serif', fontWeight: '400', lineHeight: '1.4', textAlign: 'right' }}>
-                    Pre-Release Version: 1.1.1<br/>
+                    Pre-Release Version: 1.1.2<br/>
                     21CS Proprietary Software
                 </div>
             </div>

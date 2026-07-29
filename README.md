@@ -99,18 +99,36 @@ Second Hackathon Release
 
 7/14 Pre-Release Build 2! With a lot of small bug fixes and smaller file size.
 New Features: 
--UI Overhaul
--Resizing of each of the panel elements using a draggable divider
--Proper scaling at all sizes, as well as a lot of size handling functions
--Dynamic resizing of memory and register views, which both allow more horizontal elements at wider screen sizes
--WTO notification dot
--Memory, registers, and field values now all accept inputs and update immediately in memory
--Toggle buttons and functionality for char, decimal, and binary views for memory, registers and field views
--Code view now scrolls to PSW location on jump or instruction execution
--Added accent color switching button with default colors that match the ISPF colors
--Added tutorial button, which gives an explanation of each function in the UI
--Added breakpoints
--Memory change highlighting
--Storage now uses EBCDIC instead of ASCII
+- UI Overhaul
+- Resizing of each of the panel elements using a draggable divider
+- Proper scaling at all sizes, as well as a lot of size handling functions
+- Dynamic resizing of memory and register views, which both allow more horizontal elements at wider screen sizes
+- WTO notification dot
+- Memory, registers, and field values now all accept inputs and update immediately in memory
+- Toggle buttons and functionality for char, decimal, and binary views for memory, registers and field views
+- Code view now scrolls to PSW location on jump or instruction execution
+- Added accent color switching button with default colors that match the ISPF colors
+- Added tutorial button, which gives an explanation of each function in the UI
+- Added breakpoints
+- Memory change highlighting
+
+
+### 1.1.2
+
+7/14 Pre-Release Build 3! Many new features
+New Features: 
+- EBCDIC Translation: Machine now internally uses EBCDIC instead of ASCII, translating it before prints to handle X86 text
+- Added new instructions, CLC, CLR, BASR, BAL, BC, BCR, BCTR
+- Added Shift instructions SLL, SRL, SLA, and SRA
+- Added Packed Decimal instructions ZAP, AP, SP, CP, MP, DP, PACK, UNPK
+- Registers are now basic integers and can be defined by equates
+- Equates now has its own tab to see equated fields
+- Memory view now has spaces between Fullwords
+- DSECTS now work in any location, not just the bottom of the file
+- Changing values in memory now accurately reflects field highlighting and vice-versa
+- Condition Code register is now visible in the UI
+- Step backward button now implemented using a snapshot of the machine for each instruction executed
+- Syntax highlighting of assembly in code view
+- Many small bugfixes
 
 ---
