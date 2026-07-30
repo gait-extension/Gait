@@ -140,18 +140,20 @@ export function csectParser(preCode: string[], codeSegment: string[], machineSta
         // Match to see if code line is valid
         let parsedStrs = thisLine.match(codeLineRegex);
         if(!parsedStrs){
-            if(thisLine.match(/\s+/)){
+            // /^\s*$/ matches a truly empty line too, unlike /\s+/ (which requires at least one
+            // whitespace character and misses a zero-length line).
+            if(/^\s*$/.test(thisLine)){
                 // Parse failed, but line is blank
                 console.log("Skipping blank line", i);
                 continue;
             }
-            console.log(`BROKE ON LINE ${i+1}: ${thisLine}`);
-            return;
+            showError(new Error(`Line ${i+1}: Could not parse '${thisLine.trim()}' as a valid instruction. Skipping this line.`));
+            continue;
         }
         let parsedGroups = parsedStrs.groups;
         if(!parsedGroups){
-            console.log("BROKE ON GROUPS", thisLine, parsedStrs);
-            return;
+            showError(new Error(`Line ${i+1}: Internal parse error on '${thisLine.trim()}'. Skipping this line.`));
+            continue;
         }
         if(parsedGroups.instr === 'CSECT'){
             csectsFound.push(parsedGroups.op1);
@@ -252,7 +254,7 @@ export function csectParser(preCode: string[], codeSegment: string[], machineSta
     }
     if(inError === 1){
         //TODO: Rework to get better error message output
-        showError(new Error("Errors found in code. Exiting..."));
+        showError(new Error("Errors found in code. Affected lines were skipped."));
     }
     machineState.parsedCode = parsedCodeLines;
     machineState.equates = Object.fromEntries(equates);

@@ -632,7 +632,11 @@ function get_up_to_highlighted_code(){
     const editor = vscode.window.activeTextEditor;
     if (!editor) return '';
     const selection = editor.selection;
-    if(selection && !selection.isEmpty) {
+    // selection.start.line - 1 would be negative when the selection starts at the very first
+    // line (e.g. Ctrl+A selecting the whole module) - vscode.Position throws on a negative line
+    // number, which previously escaped uncaught here and aborted the load silently. There's
+    // nothing before line 0 anyway, so there's simply no preCode in that case.
+    if(selection && !selection.isEmpty && selection.start.line > 0) {
         const selectionRange = new vscode.Range(0, 0, selection.start.line - 1, 72);
         const upToHighlight = editor.document.getText(selectionRange);
         return upToHighlight;

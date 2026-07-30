@@ -221,7 +221,7 @@ export const supportedInstructions: InstructionSpec[] = [
     },
     {
         mnemonic: "STC",
-        name: "Store Halfword",
+        name: "Store Character",
         format: findFormat("RX-a"),
     },
     {
