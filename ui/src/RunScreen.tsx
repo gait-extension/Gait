@@ -255,7 +255,7 @@ function Toolbar(props: { onOpenTutorial: () => void }) {
             flexShrink: 0,
         }}>
             <div data-tour="controls" style={{ display: 'flex', gap: 6 }}>
-                <ToolbarButton label={running ? 'Stop' : 'Run'} icon={<PlayIcon/>} onClick={toggleRun}/>
+                <ToolbarButton label={running ? 'Stop' : 'Run'} icon={running ? <StopIcon/> : <PlayIcon/>} onClick={toggleRun} color={running ? '#CC3E44' : undefined}/>
                 <ToolbarButton label="Step Back" icon={<StepBackIcon/>} onClick={runInterpreterSBSBack} disabled={running || !canStepBack}/>
                 <ToolbarButton label="Step" icon={<StepIcon/>} onClick={runInterpreterSBS} disabled={running}/>
                 <ToolbarButton label="Clear" icon={<TrashIcon/>} onClick={clearFunc} color="#CC3E44"/>
@@ -427,6 +427,14 @@ function PlayIcon() {
     );
 }
 
+function StopIcon() {
+    return (
+        <svg width="10" height="10" viewBox="0 0 16 16" fill="none">
+            <rect x="2" y="2" width="12" height="12" fill="currentColor"/>
+        </svg>
+    );
+}
+
 function StepIcon() {
     return (
         <svg width="12" height="10" viewBox="0 0 20 16" fill="none">
@@ -483,9 +491,26 @@ function CodePanel() {
     // Trailing whitespace is meaningless visually but, since it renders with `white-space: pre`,
     // it still pads out the row's content width - which was forcing a horizontal scrollbar with
     // nothing visible to justify it.
-    const lines = machine.rawCode ? machine.rawCode.split('\n').map(line => line.trimEnd()) : [];
+    const moduleLines = machine.moduleText ? machine.moduleText.split('\n').map(line => line.trimEnd()) : [];
+
+    // Every loaded CSECT's own active/displayed range, in absolute (whole-module) line numbers -
+    // these are the only lines shown in color; everything else (other CSECTs, DSECTs, comments
+    // outside any CSECT, or parts of a CSECT excluded by the editor selection) is grayed out.
+    const activeRanges = machine.csects.map(csect => ({
+        start: csect.hiStart,
+        end: csect.hiStart + (csect.rawCode ? csect.rawCode.split('\n').length : 0),
+    }));
+    const isActiveLine = (absLineIdx: number) => activeRanges.some(r => absLineIdx >= r.start && absLineIdx < r.end);
+
+    // Breakpoints are stored relative to the ACTIVE csect's own hiStart (matching how
+    // execute.ts's getCurrentLineIdx/breakpoint check work) - only lines within that specific
+    // csect's range convert to a meaningful breakpoint index.
+    const activeCsectStart = machine.hiStart;
+    const activeCsectEnd = machine.hiStart + (machine.rawCode ? machine.rawCode.split('\n').length : 0);
+    const isInActiveCsect = (absLineIdx: number) => absLineIdx >= activeCsectStart && absLineIdx < activeCsectEnd;
 
     const currentLineIdx = getCurrentLineIdx(machine);
+    const currentAbsLineIdx = currentLineIdx >= 0 ? machine.hiStart + currentLineIdx : -1;
     const { breakpoints, toggleBreakpoint } = useBreakpointStore();
 
     let nextInstr = machine.parsedCode[machine.psw];
@@ -493,12 +518,13 @@ function CodePanel() {
         nextInstr = machine.parsedCode[machine.psw + 1];
     }
 
-    // Scroll the current PSW's line into view whenever it changes (Run/Step), so execution
-    // stays visible without the user needing to scroll manually.
+    // Scroll the current PSW's line into view whenever it changes (Run/Step) or fresh code loads
+    // in - keyed on loadCount too, since a freshly loaded program's PSW starts back at the same
+    // line number (0) a previous run may have ended on, which wouldn't otherwise re-trigger this.
     const highlightedRowRef = useRef<HTMLDivElement>(null);
     useEffect(() => {
-        highlightedRowRef.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-    }, [currentLineIdx]);
+        highlightedRowRef.current?.scrollIntoView({ block: 'center', inline: 'nearest' });
+    }, [currentAbsLineIdx, machine.loadCount]);
 
     return (
         <PanelFrame>
@@ -522,7 +548,7 @@ function CodePanel() {
             </PanelHeader>
             <PanelBody>
                 {tab === 'CODE'
-                    ? (lines.length
+                    ? (moduleLines.length
                         ? (
                             // inline-block + minWidth:'100%' lets this grow to the widest line's
                             // natural (max-content) width when a line is too long to fit, rather
@@ -530,16 +556,17 @@ function CodePanel() {
                             // highlight background would stop at the panel's edge instead of
                             // spanning all the way to where horizontal scrolling actually ends.
                             <div style={{ display: 'inline-block', minWidth: '100%' }}>
-                                {lines.map((line, i) => (
+                                {moduleLines.map((line, i) => (
                                     <CodeLineRow
                                         key={i}
-                                        lineNum={machine.hiStart + i + 1}
+                                        lineNum={i + 1}
                                         text={line}
-                                        highlighted={i === currentLineIdx}
+                                        active={isActiveLine(i)}
+                                        highlighted={i === currentAbsLineIdx}
                                         accentColor={accentColor}
-                                        rowRef={i === currentLineIdx ? highlightedRowRef : undefined}
-                                        hasBreakpoint={breakpoints.has(i)}
-                                        onToggleBreakpoint={() => toggleBreakpoint(i)}
+                                        rowRef={i === currentAbsLineIdx ? highlightedRowRef : undefined}
+                                        hasBreakpoint={isInActiveCsect(i) && breakpoints.has(i - activeCsectStart)}
+                                        onToggleBreakpoint={() => { if (isInActiveCsect(i)) toggleBreakpoint(i - activeCsectStart); }}
                                     />
                                 ))}
                             </div>
@@ -675,7 +702,7 @@ function padTokensForDividers(tokens: CodeToken[]): CodeToken[] {
 
 const CODE_DIVIDER_OFFSETS = CODE_DIVIDER_COLUMNS.map(col => col - 1);
 
-function CodeLineRow(props: { lineNum: number, text: string, highlighted: boolean, accentColor: string, rowRef?: RefObject<HTMLDivElement | null>, hasBreakpoint: boolean, onToggleBreakpoint: () => void }) {
+function CodeLineRow(props: { lineNum: number, text: string, active: boolean, highlighted: boolean, accentColor: string, rowRef?: RefObject<HTMLDivElement | null>, hasBreakpoint: boolean, onToggleBreakpoint: () => void }) {
     // The highlighted line's background IS the accent color, so its text needs to pick
     // whichever of black/white actually contrasts with that specific color - a bright preset
     // (yellow, white) would make plain white text illegible otherwise.
@@ -684,12 +711,15 @@ function CodeLineRow(props: { lineNum: number, text: string, highlighted: boolea
     // current line (whose background is the full accent color) - a dot in that same full
     // strength color would disappear into it, so it's always dimmed rather than full strength.
     const dotColor = darkenHex(props.accentColor, 0.4);
+    // A line outside every loaded CSECT's own range isn't a real breakpoint target - the click
+    // handler is already a no-op for it (see CodePanel), so the gutter shouldn't invite a click.
+    const gutterInteractive = props.active;
     return (
         <div ref={props.rowRef} style={{ display: 'flex', width: '100%', boxSizing: 'border-box', gap: 11, padding: '0 8px', background: props.highlighted ? props.accentColor : 'transparent' }}>
             <div
                 onClick={props.onToggleBreakpoint}
-                title={props.hasBreakpoint ? 'Remove breakpoint' : 'Set breakpoint'}
-                style={{ display: 'flex', alignItems: 'center', gap: 5, cursor: 'pointer', minWidth: 28 }}
+                title={gutterInteractive ? (props.hasBreakpoint ? 'Remove breakpoint' : 'Set breakpoint') : undefined}
+                style={{ display: 'flex', alignItems: 'center', gap: 5, cursor: gutterInteractive ? 'pointer' : 'default', minWidth: 28 }}
             >
                 <div style={{
                     width: 7,
@@ -707,7 +737,7 @@ function CodeLineRow(props: { lineNum: number, text: string, highlighted: boolea
                     <span
                         key={idx}
                         style={{
-                            color: props.highlighted ? highlightedTextColor : piece.color,
+                            color: props.highlighted ? highlightedTextColor : (props.active ? piece.color : DIM),
                             borderLeft: piece.dividerBefore ? `1px solid ${CODE_DIVIDER_COLOR}` : undefined,
                         }}
                     >

@@ -69,6 +69,10 @@ interface IMachineState {
     pswStored: number;  //Return address is stored after a jump for example.
     conditionCode: number; //Status bits represents the condition code for an instruction.
     rawCode: string;
+    // The whole module's source, regardless of selection/CSECT - lets the Code panel show every
+    // loaded CSECT in the context of the full file, graying out whatever isn't part of any of
+    // them (see AsmViewProvider.interpret_code).
+    moduleText: string;
     memory: Memory;     //Allocates memory
     dsectParsed: DSinterface[][];     //Contains parsed data derived from DSECT i.e label, Defined Constant Values.
     DClist: DCinterface[];

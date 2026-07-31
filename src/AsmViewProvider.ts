@@ -172,6 +172,7 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
             rawCode: '',
             conditionCode: 0,
             memory: new Memory(),
+            moduleText: '',
             parsedCode: [],
             csects: [],
             activeCsectIndex: 0,
@@ -275,6 +276,8 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
 
                         this.machineState.rawCode = '';    //Initlaize rawCode with empty string to reset.
 
+                        this.machineState.moduleText = '';    //Clear the whole-module text shown behind the Code panel.
+
                         this.machineState.conditionCode = 0;   //Reset the condition code.
 
                         let newMem = new Memory();  //Object acting as new memory allocation.
@@ -344,6 +347,7 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
         }
 
         const moduleLines = get_entire_module().split("\n");
+        this.machineState.moduleText = moduleLines.join("\n");
         const regions = findCsectRegions(moduleLines);
         const selectedRange = get_selected_line_range();
         const overlapsSelection = (region: CsectRegion) =>

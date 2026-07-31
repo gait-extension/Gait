@@ -86,6 +86,7 @@ const useMachineStore = create<MachineStore>((_set, get) => {
         machine: {
             psw: 0,
             rawCode: '',
+            moduleText: '',
             conditionCode: 0,
             pswStored: 0,
             parsedCode: [],
