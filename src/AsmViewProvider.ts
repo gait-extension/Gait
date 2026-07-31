@@ -1,5 +1,5 @@
 import * as vscode from 'vscode';
-import IMachineState, { deserializeMachine, serializeMachine, getCurrentLineIdx, RegisterName, RegisterNames } from './IMachineState';
+import IMachineState, { deserializeMachine, serializeMachine, getCurrentLineIdx, RegisterName, RegisterNames, csectAddressFor } from './IMachineState';
 import { dsect_parser } from './DsectParser';
 import Memory, { IMemoryBank } from './Memory';
 import { csectParser } from './CsectParser';
@@ -62,7 +62,7 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
     // thing) - csectStartLine/displayStart/displayEnd are what let interpret_code compute where
     // execution should start and where its highlighted range ends (see toAbsoluteLines,
     // findInitialPsw).
-    private discoveredCsects: { name: string, preCodeLines: string[], codeSegmentLines: string[], csectStartLine: number, displayStart: number, displayEnd: number }[];
+    private discoveredCsects: { name: string, preCodeLines: string[], codeSegmentLines: string[], csectStartLine: number, csectEndLine: number, displayStart: number, displayEnd: number }[];
     // Registers WRITTEN by the most recently executed instruction, regardless of whether the
     // value actually ended up different (e.g. `LA R4,10` when R4 is already 10 still counts) -
     // reset before each instruction, populated via the Proxy set up in trackRegisterWrites, and
@@ -185,6 +185,7 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
             },
             psw: 0,
             initialPsw: 0,
+            initialCsectIndex: 0,
             pswStored: 0,
             wto: '',
             rawCode: '',
@@ -292,6 +293,7 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
 
                         this.machineState.psw = 0;  //Reset the psw.
                         this.machineState.initialPsw = 0;
+                        this.machineState.initialCsectIndex = 0;
                         this.machineState.executedLines = [];
 
                         this.machineState.pswStored = 0;    //Clear the data out of the psw.
@@ -391,11 +393,18 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
             preCodeLines: moduleLines.slice(0, region.startLine),
             codeSegmentLines: moduleLines.slice(region.startLine, region.endLine),
             csectStartLine: region.startLine,
+            csectEndLine: region.endLine,
             // Clamped to the CSECT's own bounds, so a selection spanning past either edge (or a
             // missing/empty selection) still just shows that whole CSECT.
             displayStart: selectedRange ? Math.max(region.startLine, selectedRange.start) : region.startLine,
             displayEnd: selectedRange ? Math.min(region.endLine, selectedRange.end + 1) : region.endLine,
         }));
+
+        // Every discovered CSECT's own synthetic base address (see IMachineState.csectAddressFor),
+        // keyed by name so a bare CSECT name anywhere in ANY of these CSECTs' own code (e.g.
+        // `L R15,OTHERCSECT`) resolves to it - lets a branch through that register reach another
+        // CSECT (see execute.ts's BR/BASR handling).
+        const csectAddresses = new Map(this.discoveredCsects.map((c, i) => [c.name, csectAddressFor(i)]));
 
         // Built in REVERSE file order so csect 0 (the default active one) is parsed LAST - its
         // own USING statements are then the ones left in effect on the shared register file once
@@ -406,20 +415,22 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
         for (let i = this.discoveredCsects.length - 1; i >= 0; i--) {
             const csect = this.discoveredCsects[i];
             try {
-                const { parsedCode, equates } = csectParser(csect.preCodeLines, csect.codeSegmentLines, this.machineState);
+                const { parsedCode, equates } = csectParser(csect.preCodeLines, csect.codeSegmentLines, this.machineState, csectAddresses);
                 mergedEquates = { ...mergedEquates, ...Object.fromEntries(equates) };
                 built[i] = {
                     name: csect.name,
                     rawCode: moduleLines.slice(csect.displayStart, csect.displayEnd).join("\n"),
                     hiStart: csect.displayStart,
                     hiEnd: csect.displayEnd,
+                    csectStartLine: csect.csectStartLine,
+                    csectEndLine: csect.csectEndLine,
                     // Kept as the CSECT's FULL body (not trimmed to the display range) so a
                     // branch can still reach a label/subroutine outside it - see execute.ts.
                     parsedCode: toAbsoluteLines(parsedCode, csect.csectStartLine),
                 };
             } catch (e) {
                 this.displayError(e as Error);
-                built[i] = { name: csect.name, rawCode: '', hiStart: csect.displayStart, hiEnd: csect.displayEnd, parsedCode: [] };
+                built[i] = { name: csect.name, rawCode: '', hiStart: csect.displayStart, hiEnd: csect.displayEnd, csectStartLine: csect.csectStartLine, csectEndLine: csect.csectEndLine, parsedCode: [] };
             }
         }
         this.machineState.csects = built;
@@ -440,6 +451,7 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
             this.machineState.parsedCode = [];
             this.machineState.hiEnd = 0;
             this.machineState.initialPsw = 0;
+            this.machineState.initialCsectIndex = 0;
             this.machineState.wasInRange = true;
             this.machineState.lastHighlightedLine = -1;
             this.displayError(new Error("No CSECT found in the current selection."));
@@ -457,6 +469,7 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
             const initialPsw = findInitialPsw(built[0].parsedCode, built[0].hiStart);
             this.machineState.psw = initialPsw;
             this.machineState.initialPsw = initialPsw;
+            this.machineState.initialCsectIndex = 0;
             this.machineState.wasInRange = true;
             this.machineState.lastHighlightedLine = initialPsw >= 0 && initialPsw < built[0].parsedCode.length
                 ? built[0].parsedCode[initialPsw].codeLine.lineNum
@@ -502,13 +515,15 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
         const initialPsw = findInitialPsw(csect.parsedCode, csect.hiStart);
         this.machineState.psw = initialPsw;
         this.machineState.initialPsw = initialPsw;
+        this.machineState.initialCsectIndex = index;
         this.machineState.wasInRange = true;
         this.machineState.lastHighlightedLine = initialPsw >= 0 && initialPsw < csect.parsedCode.length
             ? csect.parsedCode[initialPsw].codeLine.lineNum
             : -1;
         resetExecutionState();
         try {
-            csectParser(cached.preCodeLines, cached.codeSegmentLines, this.machineState);
+            const csectAddresses = new Map(this.machineState.csects.map((c, i) => [c.name, csectAddressFor(i)]));
+            csectParser(cached.preCodeLines, cached.codeSegmentLines, this.machineState, csectAddresses);
         } catch (e) {
             this.displayError(e as Error);
         }

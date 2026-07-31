@@ -59,6 +59,34 @@ export interface CsectSection {
     hiStart: number;
     hiEnd: number;
     parsedCode: Instruction[];
+    // Absolute module lines bounding this CSECT's own FULL body (from its own CSECT statement up
+    // to whatever closes it) - lets execute.ts re-slice moduleText and re-run csectParser for this
+    // CSECT alone (to re-establish its own DSECT/USING addressability) when a branch switches into
+    // it, the same way AsmViewProvider.activateCsect does for a manual CSECT-dropdown switch.
+    csectStartLine: number;
+    csectEndLine: number;
+}
+
+// Real HLASM CSECTs get real, contiguous load addresses at link-edit time, so a register can hold
+// a genuine cross-CSECT address (e.g. loaded from an address constant) and a branch through it
+// naturally lands in the right place. This interpreter has no unified code address space (psw is
+// just an index into whichever CSECT's own parsedCode is active) - these give each CSECT a
+// synthetic base address instead, spaced far enough apart that no real CSECT's instruction count
+// could ever collide with the next one's base. A value below CSECT_CODE_BASE is just an ordinary
+// same-CSECT psw index, exactly as before this existed.
+export const CSECT_CODE_BASE = 0x40000000;
+export const CSECT_CODE_STRIDE = 0x00100000;
+
+export function csectAddressFor(csectIndex: number): number {
+    return CSECT_CODE_BASE + csectIndex * CSECT_CODE_STRIDE;
+}
+
+// Splits a synthetic CSECT address back into which CSECT it names and the psw offset within it -
+// or null if it's not one at all (an ordinary in-CSECT psw index, or plain garbage).
+export function decodeCsectAddress(value: number): { csectIndex: number, offset: number } | null {
+    if (value < CSECT_CODE_BASE) return null;
+    const relative = value - CSECT_CODE_BASE;
+    return { csectIndex: Math.floor(relative / CSECT_CODE_STRIDE), offset: relative % CSECT_CODE_STRIDE };
 }
 
 interface IMachineState {
@@ -71,6 +99,11 @@ interface IMachineState {
     // its highlighted range, which isn't always 0 (see AsmViewProvider.interpret_code's
     // findInitialPsw). psw resets to this, not a hardcoded 0, once the run ends.
     initialPsw: number;
+    // Which CSECT was active when this run/session started - a cross-CSECT branch (see execute.ts)
+    // can switch activeCsectIndex mid-run, so once execution ends it has to switch back to THIS
+    // CSECT (re-establishing its own addressability) before resetting to initialPsw, not just reset
+    // psw against whatever CSECT happened to be active at that moment.
+    initialCsectIndex: number;
     pswStored: number;  //Return address is stored after a jump for example.
     conditionCode: number; //Status bits represents the condition code for an instruction.
     rawCode: string;

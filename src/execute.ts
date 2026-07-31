@@ -1,9 +1,10 @@
-import IMachineState, { nextRegister, RegisterName, RegisterNames, getCurrentLineIdx } from "./IMachineState";
+import IMachineState, { nextRegister, RegisterName, RegisterNames, getCurrentLineIdx, decodeCsectAddress, csectAddressFor } from "./IMachineState";
 import * as vscode from 'vscode';
 import { Operand } from "./ParserInterfaces";
 import ALU, { ALUOp } from "./ALU";
 import { asciiToEbcdic, ebcdicToAscii } from "./Ebcdic";
 import { packDecimal, unpackDecimal, zonedToPacked, packedToZoned } from "./Packed";
+import { csectParser } from "./CsectParser";
 
 function baseDisplacement(machine: IMachineState, op: Operand) {
     let base = (op.baseReg === 'R0') ? 0 : Number(machine.registers[op.baseReg]);
@@ -209,7 +210,7 @@ export function execute(machine: IMachineState): boolean {
         jump(machine);
 
     } else if (instr === "BR") {
-        machine.psw = Number(machine.registers[op1.baseReg]);
+        machine.psw = resolveBranchTarget(machine, Number(machine.registers[op1.baseReg]));
         machine.didJump = true;
 
     } else if (instr === "BAS") {
@@ -494,20 +495,18 @@ export function execute(machine: IMachineState): boolean {
         // BASR R1,R2
         // Stores return address in R1 and branches to address in R2
 
-        // 1. Save return address (current PSW + 1) in first operand register
-        const returnAddress = machine.psw + 1;
+        // 1. Save return address (current PSW + 1) in first operand register - always encoded as
+        // a fully-qualified CSECT address (see IMachineState.csectAddressFor), not just a plain
+        // psw index, so a later `BR` back to it correctly returns here even if THIS call turns
+        // out to branch across CSECTs. Works identically for an ordinary same-CSECT BASR too -
+        // resolveBranchTarget treats a same-CSECT address as a no-op switch either way.
+        const returnAddress = csectAddressFor(machine.activeCsectIndex) + machine.psw + 1;
         machine.registers[op1.baseReg] = BigInt(returnAddress);
 
-        // 2. Get branch target from second operand register
-        const branchTarget = machine.registers[op2.baseReg];
-
-        // 3. Validate branch target
-        if (branchTarget < 0 || branchTarget >= machine.parsedCode.length) {
-            throw new Error(`Invalid branch target in register R${op2.baseReg} at PSW ${machine.psw}`);
-        }
-
-        // 4. Perform the branch by updating PSW
-        machine.psw = Number(branchTarget);
+        // 2. Get branch target from second operand register, resolve + branch (handles both an
+        // ordinary same-CSECT psw index and a cross-CSECT address - see resolveBranchTarget)
+        machine.psw = resolveBranchTarget(machine, Number(machine.registers[op2.baseReg]));
+        machine.didJump = true;
 
         // Optional: Handle special string if needed for debugging
         if (op1.constStr) {
@@ -724,6 +723,10 @@ export function execute(machine: IMachineState): boolean {
     const nextInRange = nextLine !== -1 && nextLine >= machine.hiStart && nextLine < machine.hiEnd;
     if (atCsectEnd || nextLine === -1 || (!nextInRange && !machine.didJump && ranFromInRange)) {
         vscode.window.showInformationMessage('Reached End of Selected Code');
+        // A cross-CSECT branch (see resolveBranchTarget) can leave a different CSECT active than
+        // the one this run actually started in - switch back to it (re-establishing its own
+        // addressability, same as a manual CSECT-dropdown switch) before resetting psw against it.
+        switchActiveCsect(machine, machine.initialCsectIndex, true);
         machine.psw = machine.initialPsw;
         machine.wasInRange = true;
         machine.lastHighlightedLine = machine.parsedCode[machine.initialPsw]?.codeLine.lineNum ?? -1;
@@ -737,6 +740,59 @@ export function execute(machine: IMachineState): boolean {
     return true;
 }
 
+
+// Re-slices moduleText for the target CSECT and re-runs csectParser purely for its DSECT/USING
+// side effects (base register writes via loadDSECTOffset) - the parsedCode it returns is thrown
+// away, since that CSECT's own parsedCode was already built once during the initial Load. Mirrors
+// what AsmViewProvider.activateCsect does for a manual CSECT-dropdown switch; re-derives the
+// preCode/codeSegment slices from moduleText instead of a cached copy, since execute.ts doesn't
+// have access to AsmViewProvider's own private cache of those.
+function reestablishCsectAddressing(machine: IMachineState, csectIndex: number) {
+    const target = machine.csects[csectIndex];
+    const moduleLines = machine.moduleText.split("\n");
+    const preCodeLines = moduleLines.slice(0, target.csectStartLine);
+    const codeSegmentLines = moduleLines.slice(target.csectStartLine, target.csectEndLine);
+    const csectAddresses = new Map(machine.csects.map((c, i) => [c.name, csectAddressFor(i)]));
+    try {
+        csectParser(preCodeLines, codeSegmentLines, machine, csectAddresses);
+    } catch (e) {
+        vscode.window.showErrorMessage((e as Error).message);
+    }
+}
+
+// Makes csects[index] the active one, mirroring its rawCode/hiStart/hiEnd/parsedCode into the
+// top-level fields the rest of execute.ts and the Code panel read - a no-op if it's already
+// active, so branching within the same CSECT (the overwhelmingly common case) never re-parses
+// anything or touches registers.
+function switchActiveCsect(machine: IMachineState, csectIndex: number, reestablishAddressing: boolean) {
+    if (csectIndex === machine.activeCsectIndex) return;
+    const target = machine.csects[csectIndex];
+    machine.activeCsectIndex = csectIndex;
+    machine.rawCode = target.rawCode;
+    machine.hiStart = target.hiStart;
+    machine.hiEnd = target.hiEnd;
+    machine.parsedCode = target.parsedCode;
+    if (reestablishAddressing) {
+        reestablishCsectAddressing(machine, csectIndex);
+    }
+}
+
+// Resolves a BR/BASR register value to the psw index it should actually branch to. Real HLASM
+// CSECTs get real, contiguous load addresses at link-edit time, so a register loaded from another
+// CSECT's own name (see CsectParser's csectAddresses) can be branched through to transfer control
+// there directly - this interpreter has no such unified address space (psw is just an index into
+// whichever CSECT's own parsedCode is active), so a synthetic address (see IMachineState's
+// csectAddressFor/decodeCsectAddress) stands in for it instead. A value below CSECT_CODE_BASE is
+// just an ordinary same-CSECT psw index, exactly as before cross-CSECT branching existed.
+function resolveBranchTarget(machine: IMachineState, rawValue: number): number {
+    const decoded = decodeCsectAddress(rawValue);
+    if (decoded === null) return rawValue;
+    if (!machine.csects[decoded.csectIndex]) {
+        throw new Error(`ABEND S0C1. Branch to a CSECT that isn't currently loaded (not part of the current selection).`);
+    }
+    switchActiveCsect(machine, decoded.csectIndex, true);
+    return decoded.offset;
+}
 
 function jump(machine: IMachineState): void {
     let i = 0;

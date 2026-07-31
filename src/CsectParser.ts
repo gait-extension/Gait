@@ -81,7 +81,7 @@ function registerTokenToName(token: string, equates: Map<string, number>): Regis
 // directly - the caller decides where each CSECT's result goes. USING/DROP side effects (base
 // register writes via loadDSECTOffset) still apply straight to machineState, since those are
 // meant to establish that CSECT's own addressability on the shared, real register file.
-export function csectParser(preCode: string[], codeSegment: string[], machineState: IMachineState): { parsedCode: Instruction[], equates: Map<string, number> } {
+export function csectParser(preCode: string[], codeSegment: string[], machineState: IMachineState, csectAddresses: Map<string, number> = new Map()): { parsedCode: Instruction[], equates: Map<string, number> } {
     let inError = 0;
     let errorLine = 0;
     let parsedCodeLines: Instruction[] = [];
@@ -295,9 +295,9 @@ export function csectParser(preCode: string[], codeSegment: string[], machineSta
             showError(new Error(`Instruction '${parsedGroups.instr}' requires ${thisInstruction.format.operandTypes.length} operands, but ${currOperandCount} were used.`));
             continue;
         }
-        let op1 = parseOperand(parsedGroups.op1, machineState, curUsings, equates, thisInstruction.format.operandTypes[0]); //Obtains the parsed operand
-        let op2 = parseOperand(parsedGroups.op2, machineState, curUsings, equates, thisInstruction.format.operandTypes[1]);
-        let op3 = parseOperand(parsedGroups.op3, machineState, curUsings, equates, thisInstruction.format.operandTypes[2]);
+        let op1 = parseOperand(parsedGroups.op1, machineState, curUsings, equates, thisInstruction.format.operandTypes[0], csectAddresses); //Obtains the parsed operand
+        let op2 = parseOperand(parsedGroups.op2, machineState, curUsings, equates, thisInstruction.format.operandTypes[1], csectAddresses);
+        let op3 = parseOperand(parsedGroups.op3, machineState, curUsings, equates, thisInstruction.format.operandTypes[2], csectAddresses);
 
         if (!op1) {
             showError(new Error(`BAD OPERAND 1: ${parsedGroups.op1}`));
@@ -361,7 +361,7 @@ export function csectParser(preCode: string[], codeSegment: string[], machineSta
     return { parsedCode: parsedCodeLines, equates };
 }
 
-function parseOperand(operand: string, machine: IMachineState, curUsings: UsingEntry[], equates: Map<string, number>, expectedType?: OperandType): Operand | null {
+function parseOperand(operand: string, machine: IMachineState, curUsings: UsingEntry[], equates: Map<string, number>, expectedType?: OperandType, csectAddresses: Map<string, number> = new Map()): Operand | null {
     if(!operand) return null;
 
     // When the instruction's format says this operand IS a register, resolve it as one directly -
@@ -468,7 +468,14 @@ function parseOperand(operand: string, machine: IMachineState, curUsings: UsingE
                 break;
             }
         }
-        if(dsectField === undefined){
+        if(dsectField === undefined && csectAddresses.has(name)){
+            // Another discovered CSECT's own name (e.g. `L R15,=A(OTHERCSECT)` in real HLASM) -
+            // resolves to that CSECT's synthetic base address, a plain numeric constant like a
+            // DSECT EQUATES field, needing no base register/USING of its own. execute.ts's
+            // BR/BASR decode this address back into a CSECT + offset and switch to it.
+            info.baseReg = 'R0' as RegisterName;
+            info.displacement = csectAddresses.get(name)!;
+        } else if(dsectField === undefined){
             //May be a JUMP Label, need to store in constStr0
             info.baseReg = 'R0' as RegisterName;
             info.constStr = name;
