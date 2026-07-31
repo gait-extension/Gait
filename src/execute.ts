@@ -78,7 +78,7 @@ export function execute(machine: IMachineState): boolean {
         comment = 0;
     } 
 
-    if (machine.psw === machine.parsedCode.length) {
+    if (machine.psw >= machine.parsedCode.length) {
         vscode.window.showInformationMessage('Reached End of Selected Code');
         return false;
     }

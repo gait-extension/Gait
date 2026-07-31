@@ -89,7 +89,6 @@ PACKEDDEMO RMODE ANY
          WTO   TEXT=WTOPARM
 *
          DROP  10
-         BR    14
 *
 ***********************************************************************
 *        DYNAMIC WORKING STORAGE                                     *
@@ -104,7 +103,7 @@ PACKC    DS    PL2              3-digit capacity - MP/DP multiplier-divisor
 PACKD    DS    PL1              1-digit capacity - demonstrates SP overflow
 DPFIELD  DS    PL5              9-digit capacity - dedicated DP dividend/result
 ZONEDA   DS    CL3              zoned decimal source for PACK
-PACKZ    DS    PL2              3-digit capacity - PACK destination / UNPK source
+PACKZ    DS    PL2              3-digit capacity - PACK destination/UNPK source
 ZONEDB   DS    CL3              zoned decimal destination for UNPK
 *
          END   PACKEDDEMO

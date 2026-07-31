@@ -71,7 +71,6 @@ SHIFTDEMO RMODE ANY
          WTO   TEXT=WTOPARM
 *
          DROP  10
-         BR    14
 *
 ***********************************************************************
 *        DYNAMIC WORKING STORAGE                                      *

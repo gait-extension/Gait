@@ -408,6 +408,12 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
             this.machineState.hiStart = built[0].hiStart;
             this.machineState.parsedCode = built[0].parsedCode;
             this.machineState.psw = 0;
+            // A real OS loader sets R14 to a genuine return address before a program starts;
+            // this interpreter has no caller, so R14 would otherwise stay 0 and round-trip
+            // unchanged through a program's own STM/LM epilogue - making its closing `BR R14`
+            // branch back to instruction 0 instead of ending. Seeding it to just past the last
+            // instruction lets that same BR land on the existing end-of-program check instead.
+            this.machineState.registers.R14 = BigInt(built[0].parsedCode.length);
         }
 
         // Reset AFTER csectParser, not before - USING lines in the pre-code can write a base
