@@ -384,6 +384,16 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
             }
         }
         this.machineState.csects = built;
+        // Also surface DSECT-internal EQUs (e.g. `DSA_LEN EQU *-DSA`) in the Equates tab -
+        // buildEquates only picks up plain `NAME EQU <number>` lines, not these, but dsect_parser
+        // already resolves their value into the field's own `offset`.
+        for (const dsect of this.machineState.dsectParsed) {
+            for (const field of dsect) {
+                if (field.DStype === 'EQUATES') {
+                    mergedEquates[field.Name] = field.offset;
+                }
+            }
+        }
         this.machineState.equates = mergedEquates;
 
         if (built.length === 0) {

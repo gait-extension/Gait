@@ -881,9 +881,10 @@ function FieldsPanel() {
     );
 }
 
-// Symbol table built from `NAME EQU <number>` lines (see CsectParser's buildEquates) - shown
-// mainly so users relying on register equates (`R1 EQU 1`, required now that a bare "R1" doesn't
-// resolve to a register on its own) can confirm what actually got picked up.
+// Symbol table combining plain `NAME EQU <number>` lines (see CsectParser's buildEquates) with
+// DSECT-internal EQUs like `DSA_LEN EQU *-DSA` (see AsmViewProvider.interpret_code) - shown so
+// users relying on register equates (`R1 EQU 1`, required now that a bare "R1" doesn't resolve to
+// a register on its own) can confirm what actually got picked up.
 function EquatesTable() {
     const { machine } = useMachineStore();
     const entries = Object.entries(machine.equates).sort(([nameA, a], [nameB, b]) => a - b || nameA.localeCompare(nameB));

@@ -656,6 +656,19 @@ export function execute(machine: IMachineState): boolean {
             offset += 4;
         }
 
+    } else if (instr === "STORAGE_OBTAIN") {
+        // Returns its address in R1, per real STORAGE OBTAIN convention. If the length matches
+        // an already-allocated DSECT's total size, reuse that DSECT's real address instead of a
+        // new block - keeps it consistent with what a later USING/LR and the Fields/Memory panel
+        // both point at for that DSECT. No CC.
+        const length = Number(machine.registers[op1.baseReg]);
+        const matchingDsect = machine.dsectParsed.find(dsect => {
+            const totalSize = dsect.reduce((sum, field) => sum + field.bytelength, 0);
+            return totalSize === length;
+        });
+        const addr = matchingDsect ? matchingDsect[0].offset : machine.memory.allocateMemory(length);
+        machine.registers.R1 = BigInt(addr);
+
     } else if (instr === "DS") {
         machine.psw++;
 

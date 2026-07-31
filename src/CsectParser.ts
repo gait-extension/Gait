@@ -28,6 +28,28 @@ function resolveRegisterToken(token: string, equates: Map<string, number>): numb
     return null;
 }
 
+// Resolves a D(L,B) length TOKEN to a byte count: a plain number, a plain-numeric EQU (from
+// buildEquates), or a DSECT field name. For a field name, an EQU line inside a DSECT (e.g.
+// `DSA_LEN EQU *-DSA`) is recorded by dsect_parser as that field's `offset` - the running byte
+// count at that point in the DSECT, which is exactly what `*-<DSECT start label>` computes - so
+// that's used for an EQUATES-type field; a real data field's own declared length (`bytelength`)
+// is used otherwise. Returns null if the token doesn't resolve to a length at all.
+function resolveLengthToken(token: string, equates: Map<string, number>, machine: IMachineState): number | null {
+    if (/^\d+$/.test(token)) {
+        return parseInt(token, 10);
+    }
+    if (equates.has(token)) {
+        return equates.get(token)!;
+    }
+    for (const dsect of machine.dsectParsed) {
+        const field = dsect.find(f => f.Name === token);
+        if (field !== undefined) {
+            return field.DStype === 'EQUATES' ? field.offset : field.bytelength;
+        }
+    }
+    return null;
+}
+
 // Scans for simple `NAME EQU <number>` lines (the form register aliases use, e.g. `R1 EQU 1`) to
 // build a symbol table of names to their equated numeric value. Doesn't attempt to evaluate more
 // involved EQU expressions (like `LEN EQU *-DSA`) - those aren't register aliases, and this table
@@ -75,7 +97,11 @@ export function csectParser(preCode: string[], codeSegment: string[], machineSta
     // failing the match outright. op3 (also optional) is only used by 3-operand instructions like
     // STM - `\d+\(\w+\)` matches a D(B) address (no explicit R prefix needed on the base
     // register, same as parseOperand's own dispReg), falling back to a bare word/DSECT field name.
-    let codeLineRegex = /^(?<label>\S+)?\s+(?<instr>\w+)\s+(?<op1>(?:R\d+|\d+\(\d+,R\d+\)|TEXT=\w+|-?\w+|\*))(?:,(?<op2>(?:R\d+|\d+(?:\(R\d+\))|=?C['"][^'"]+['"]|=?X'[0-9A-F]+'|=?B'[01]+'|=?F'-?\d+'|=?P'-?\d+'|-?\w+)))?(?:,(?<op3>\d+\(\w+\)|-?\w+))?/;
+    // op1's D(L,B) alternative (`\d+\(\w+,\w+\)`) allows a symbolic length (e.g. `0(DSA_LEN,R1)`),
+    // not just a numeric one - resolved later via resolveLengthToken. op2's `\d+\(,\w+\)`
+    // handles D(,B) with the index omitted (e.g. `4(,R1)`), a common way to write a plain
+    // base+displacement address for an RX-format instruction's second operand.
+    let codeLineRegex = /^(?<label>\S+)?\s+(?<instr>\w+)\s+(?<op1>(?:R\d+|\d+\(\w+,\w+\)|TEXT=\w+|-?\w+|\*))(?:,(?<op2>(?:R\d+|\d+(?:\(R\d+\))|\d+\(,\w+\)|=?C['"][^'"]+['"]|=?X'[0-9A-F]+'|=?B'[01]+'|=?F'-?\d+'|=?P'-?\d+'|-?\w+)))?(?:,(?<op3>\d+\(\w+\)|-?\w+))?/;
     for(let j = 0; j < preCode.length;j++){
         // Loop through code prior to selection to build USING list for highlighted code section
         let thisLine: string = preCode[j];
@@ -166,11 +192,52 @@ export function csectParser(preCode: string[], codeSegment: string[], machineSta
         if(parsedGroups.instr === 'CSECT'){
             csectsFound.push(parsedGroups.op1);
             continue;
-        } else if (parsedGroups.instr === 'AMODE' || parsedGroups.instr === 'RMODE' || parsedGroups.instr === 'STORAGE') {
-            // Assembler directives/macros, not real instructions - harmless to skip. Every
+        } else if (parsedGroups.instr === 'AMODE' || parsedGroups.instr === 'RMODE') {
+            // Pure assembler directives, no runtime effect at all - harmless to skip. Every
             // CSECT's own body is now always parsed in full (see AsmViewProvider.interpret_code),
             // so these always show up here rather than sometimes living outside a
             // manually-highlighted selection the way they used to.
+            continue;
+        } else if (parsedGroups.instr === 'STORAGE') {
+            // Unlike AMODE/RMODE, STORAGE is a real GETMAIN/FREEMAIN macro, not an inert
+            // directive - OBTAIN actually allocates memory and returns its address in R1 (real
+            // STORAGE OBTAIN convention), so it can't just be skipped or the register it returns
+            // the address in would stay stale/zero for every instruction after it. Its
+            // LENGTH=(Rn)/ADDR=(Rn) keyword syntax doesn't fit the normal operand tokenizer at
+            // all, so it's extracted directly from the raw line here instead.
+            if (parsedGroups.op1 === 'OBTAIN') {
+                const lengthMatch = thisLine.match(/LENGTH=\((\w+)\)/);
+                if (!lengthMatch) {
+                    inError = 1;
+                    errorLine = i+1;
+                    showError(new Error(`Line ${errorLine}: STORAGE OBTAIN requires LENGTH=(register).`));
+                    continue;
+                }
+                const lengthOperand = parseOperand(lengthMatch[1], machineState, curUsings, equates, 'register');
+                if (!lengthOperand) {
+                    inError = 1;
+                    errorLine = i+1;
+                    showError(new Error(`Line ${errorLine}: '${lengthMatch[1]}' is not a valid register for STORAGE OBTAIN's LENGTH.`));
+                    continue;
+                }
+                let thisCodeLine: CodeLine = {
+                    lineNum: i,
+                    label: parsedGroups.label,
+                    operation: 'STORAGE_OBTAIN',
+                    operands: lengthMatch[1],
+                    rawCode: thisLine
+                };
+                let thisCodeInstr: Instruction = {
+                    codeLine: thisCodeLine,
+                    spec: getInstruction('STORAGE_OBTAIN'),
+                    operands: [lengthOperand],
+                    offset: 0,
+                    bytelength: 0
+                };
+                parsedCodeLines.push(thisCodeInstr);
+            }
+            // STORAGE RELEASE (FREEMAIN) is a no-op - this interpreter doesn't model memory
+            // deallocation at all, so there's nothing for it to actually do.
             continue;
         } else if (parsedGroups.instr === 'USING') {
             let usingReg = registerTokenToName(parsedGroups.op2, equates);
@@ -320,9 +387,16 @@ function parseOperand(operand: string, machine: IMachineState, curUsings: UsingE
     let regRegex = /^(?<reg>R\d+)/;
     // The base register inside D(B) / D(L,B) addressing is captured generically here (not
     // restricted to literal R<n>) so it can equally be a plain number or an EQU'd name - resolved
-    // via resolveRegisterToken below, same as a direct register operand.
-    let mvcRegex = /^(?<displace>\d+)\((?<length>\d+),(?<reg>\w+)\)/;
+    // via resolveRegisterToken below, same as a direct register operand. The length is captured
+    // generically too (not just digits), so a symbolic length like `0(DSA_LEN,R1)` matches -
+    // resolved via resolveLengthToken below.
+    let mvcRegex = /^(?<displace>\d+)\((?<length>\w+),(?<reg>\w+)\)/;
     let dispReg = /^(?<displace>\d+)\((?<reg>\w+)\)/;
+    // D(,B) - the index/length field left empty (e.g. `4(,R1)`), a common way to write a plain
+    // base+displacement address. Without this, neither mvcRegex nor dispReg matches at all (both
+    // require a non-empty first field), so it fell through to immediateVal and only "4" got used,
+    // silently dropping the base register entirely.
+    let dispRegNoIndex = /^(?<displace>\d+)\(,(?<reg>\w+)\)/;
     let inlineConstStr = /^=C["'](?<constStr>[^']+)["']/;
     let inlineConstNum = /^=(?<prefix>[BFXP])'(?<constNum>[^']+)'/;
     let literalCReg = /^C'(?<char>\d+)'/;
@@ -334,6 +408,7 @@ function parseOperand(operand: string, machine: IMachineState, curUsings: UsingE
     let regexArr: [RegExp, OperandType][] = [
         [regRegex, "register"],
         [mvcRegex, "base-displacement"],
+        [dispRegNoIndex, "base-displacement-length"],
         [dispReg, "base-displacement-length"],
         [inlineConstStr, "inline-const-str"],
         [inlineConstNum, "inline-const-num"],
@@ -397,6 +472,14 @@ function parseOperand(operand: string, machine: IMachineState, curUsings: UsingE
             //May be a JUMP Label, need to store in constStr0
             info.baseReg = 'R0' as RegisterName;
             info.constStr = name;
+        } else if (dsectField.DStype === 'EQUATES') {
+            // A DSECT-internal EQU (e.g. `DSA_LEN EQU *-DSA`) is a plain numeric constant, not a
+            // real base-register-relative field - it doesn't need (and shouldn't require) an
+            // active USING to resolve, unlike a genuine DS/DC field below. Keeping baseReg at R0
+            // and putting the value in displacement gives the same result through
+            // baseDisplacement() without needing a base register at all.
+            info.baseReg = 'R0' as RegisterName;
+            info.displacement = dsectField.offset;
         } else {
             let reg = findUsing(curUsings, name, machine);
             if(reg === null){
@@ -418,7 +501,16 @@ function parseOperand(operand: string, machine: IMachineState, curUsings: UsingE
             info.baseReg = `R${regNum}` as RegisterName;
         }
         info.displacement = parseInt(operand1.groups?.displace ?? '0', 10);
-        info.length = parseInt(operand1.groups?.length ?? '0', 10);
+        // Only mvcRegex matches capture a `length` group at all (dispReg/regRegex don't have a
+        // length position) - resolved the same way a register token is: fail the whole operand
+        // rather than silently defaulting to 0 if a symbolic length doesn't resolve to anything.
+        if (operand1.groups?.length !== undefined) {
+            const resolvedLength = resolveLengthToken(operand1.groups.length, equates, machine);
+            if (resolvedLength === null) return null;
+            info.length = resolvedLength;
+        } else {
+            info.length = 0;
+        }
         if (operand1.groups?.char) {
             console.log('Interpreting as char');
             // C'x' is a character constant like =C'...' - needs its EBCDIC value, not ASCII,

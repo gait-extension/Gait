@@ -98,6 +98,15 @@ export const formats: InstructionFormat[] = [
         length: 1
     },
     {
+        formatName: "Macro-Obtain",
+        // STORAGE OBTAIN (GETMAIN) - a real macro, not a machine instruction, so `length` (byte
+        // encoding size) is meaningless here, same as Dummy. The single operand is the register
+        // holding the byte count to allocate, extracted from LENGTH=(Rn) by CsectParser's own
+        // STORAGE handling rather than the normal operand tokenizer.
+        operandTypes:["register"],
+        length: 0
+    },
+    {
         formatName: "My-Jump",
         operandTypes:["inline-const-str"], 
         length: 4
@@ -446,6 +455,11 @@ export const supportedInstructions: InstructionSpec[] = [
         mnemonic: "LM",
         name: "Load Multiple(32)",
         format: findFormat("RS-a-range"),
+    },
+    {
+        mnemonic: "STORAGE_OBTAIN",
+        name: "Storage Obtain (GETMAIN)",
+        format: findFormat("Macro-Obtain"),
     }
 
     /*

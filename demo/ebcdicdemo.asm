@@ -136,7 +136,6 @@ EXIT     DS    0H
          STORAGE RELEASE,LENGTH=(R3),ADDR=(R2)
          LM    R14,R12,12(R13) Restore caller registers
          XR    R15,R15         Always give a Zero
-         BR    R14
 *
 * ------------------------------------------------------------------- *
 *        DYNAMIC WORKING STORAGE                                      *
