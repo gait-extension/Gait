@@ -86,6 +86,7 @@ export function execute(machine: IMachineState): boolean {
     let ops = machine.parsedCode[machine.psw].operands;
     let op1: Operand = ops[0] || {baseReg: 0};
     let op2: Operand = ops[1] || {baseReg: 0};
+    let op3: Operand = ops[2] || {baseReg: 0};
     let instr = machine.parsedCode[machine.psw].codeLine.operation;
     let alu = new ALU(machine);
 
@@ -625,9 +626,39 @@ export function execute(machine: IMachineState): boolean {
             machine.memory.writeByte(toAddr + i, zonedBytes[i]);
         }
 
+    } else if (instr === "STM") {
+        // Stores GR(op1) through GR(op2) as consecutive fullwords starting at op3's address,
+        // wrapping from R15 back to R0 if op2's register number is lower than op1's. No CC.
+        const startIdx = RegisterNames.indexOf(op1.baseReg);
+        const endIdx = RegisterNames.indexOf(op2.baseReg);
+        const addr = baseDisplacement(machine, op3);
+        let idx = startIdx;
+        let offset = 0;
+        while (true) {
+            machine.memory.writeFullword(addr + offset, machine.registers[RegisterNames[idx]]);
+            if (idx === endIdx) break;
+            idx = (idx + 1) % 16;
+            offset += 4;
+        }
+
+    } else if (instr === "LM") {
+        // Loads GR(op1) through GR(op2) from consecutive fullwords starting at op3's address,
+        // wrapping from R15 back to R0 if op2's register number is lower than op1's. No CC.
+        const startIdx = RegisterNames.indexOf(op1.baseReg);
+        const endIdx = RegisterNames.indexOf(op2.baseReg);
+        const addr = baseDisplacement(machine, op3);
+        let idx = startIdx;
+        let offset = 0;
+        while (true) {
+            machine.registers[RegisterNames[idx]] = machine.memory.readFullword(addr + offset);
+            if (idx === endIdx) break;
+            idx = (idx + 1) % 16;
+            offset += 4;
+        }
+
     } else if (instr === "DS") {
         machine.psw++;
-        
+
         editorHighlight(machine);
         return execute(machine);
         }

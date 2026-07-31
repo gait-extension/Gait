@@ -72,8 +72,10 @@ export function csectParser(preCode: string[], codeSegment: string[], machineSta
     // op1/op2's catch-all (`-?\w+`) and each typed literal (`=?[FP]'-?\d+'`) allow a leading minus,
     // so signed forms like `LHI R1,-5` or `A R4,=F'-2'` capture as op2 correctly - since op2 is
     // optional, a non-matching literal would otherwise leave it silently undefined instead of
-    // failing the match outright.
-    let codeLineRegex = /^(?<label>\S+)?\s+(?<instr>\w+)\s+(?<op1>(?:R\d+|\d+\(\d+,R\d+\)|TEXT=\w+|-?\w+|\*))(?:,(?<op2>(?:R\d+|\d+(?:\(R\d+\))|=?C['"][^'"]+['"]|=?X'[0-9A-F]+'|=?B'[01]+'|=?F'-?\d+'|=?P'-?\d+'|-?\w+)))?/;
+    // failing the match outright. op3 (also optional) is only used by 3-operand instructions like
+    // STM - `\d+\(\w+\)` matches a D(B) address (no explicit R prefix needed on the base
+    // register, same as parseOperand's own dispReg), falling back to a bare word/DSECT field name.
+    let codeLineRegex = /^(?<label>\S+)?\s+(?<instr>\w+)\s+(?<op1>(?:R\d+|\d+\(\d+,R\d+\)|TEXT=\w+|-?\w+|\*))(?:,(?<op2>(?:R\d+|\d+(?:\(R\d+\))|=?C['"][^'"]+['"]|=?X'[0-9A-F]+'|=?B'[01]+'|=?F'-?\d+'|=?P'-?\d+'|-?\w+)))?(?:,(?<op3>\d+\(\w+\)|-?\w+))?/;
     for(let j = 0; j < preCode.length;j++){
         // Loop through code prior to selection to build USING list for highlighted code section
         let thisLine: string = preCode[j];
@@ -164,11 +166,11 @@ export function csectParser(preCode: string[], codeSegment: string[], machineSta
         if(parsedGroups.instr === 'CSECT'){
             csectsFound.push(parsedGroups.op1);
             continue;
-        } else if (parsedGroups.instr === 'AMODE' || parsedGroups.instr === 'RMODE') {
-            // Assembler directives, not real instructions - harmless to skip. Every CSECT's own
-            // body is now always parsed in full (see AsmViewProvider.interpret_code), so these
-            // always show up here rather than sometimes living outside a manually-highlighted
-            // selection the way they used to.
+        } else if (parsedGroups.instr === 'AMODE' || parsedGroups.instr === 'RMODE' || parsedGroups.instr === 'STORAGE') {
+            // Assembler directives/macros, not real instructions - harmless to skip. Every
+            // CSECT's own body is now always parsed in full (see AsmViewProvider.interpret_code),
+            // so these always show up here rather than sometimes living outside a
+            // manually-highlighted selection the way they used to.
             continue;
         } else if (parsedGroups.instr === 'USING') {
             let usingReg = registerTokenToName(parsedGroups.op2, equates);
@@ -200,15 +202,19 @@ export function csectParser(preCode: string[], codeSegment: string[], machineSta
         let currOperandCount = 0;
         if(parsedGroups.op1){
             currOperandCount++;
-        } 
+        }
         if(parsedGroups.op2){
             currOperandCount++;
         }
-        // Layout of parsed instruction: 
+        if(parsedGroups.op3){
+            currOperandCount++;
+        }
+        // Layout of parsed instruction:
         // Label group (If there is one)
         // Instruction group
         // Op1 group
         // Op2 group (If there is one)
+        // Op3 group (If there is one - 3-operand instructions only, e.g. STM)
         let thisInstruction: InstructionSpec = getInstruction(parsedGroups.instr);
         if(thisInstruction.mnemonic === ""){
             inError = 1;
@@ -224,6 +230,7 @@ export function csectParser(preCode: string[], codeSegment: string[], machineSta
         }
         let op1 = parseOperand(parsedGroups.op1, machineState, curUsings, equates, thisInstruction.format.operandTypes[0]); //Obtains the parsed operand
         let op2 = parseOperand(parsedGroups.op2, machineState, curUsings, equates, thisInstruction.format.operandTypes[1]);
+        let op3 = parseOperand(parsedGroups.op3, machineState, curUsings, equates, thisInstruction.format.operandTypes[2]);
 
         if (!op1) {
             showError(new Error(`BAD OPERAND 1: ${parsedGroups.op1}`));
@@ -231,7 +238,23 @@ export function csectParser(preCode: string[], codeSegment: string[], machineSta
         }
         let codeOperands: Operand[];
         let operandString: string = "";
-        if(thisInstruction.format.operandTypes.length > 1){
+        if(thisInstruction.format.operandTypes.length > 2){
+            if(!op2){
+                showError(new Error(`BAD OPERAND 2: ${parsedGroups.op2}`));
+                continue;
+            }
+            if(!op3){
+                showError(new Error(`BAD OPERAND 3: ${parsedGroups.op3}`));
+                continue;
+            }
+            codeOperands = [
+                op1,
+                op2,
+                op3
+            ];
+            operandString = parsedGroups.op1+" "+parsedGroups.op2+" "+parsedGroups.op3;
+        }
+        else if(thisInstruction.format.operandTypes.length > 1){
             if(!op2){
                 showError(new Error(`BAD OPERAND 2: ${parsedGroups.op2}`));
                 continue;
@@ -442,7 +465,7 @@ function dropUsing(usingList: UsingEntry[], register: RegisterName){
         console.log(`Using for Register ${register} not found. Skipping...`);
         return 0;
     }
-    delete usingList[entry];
+    usingList.splice(entry, 1);
     return 0;
 }
 

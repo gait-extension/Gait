@@ -85,6 +85,14 @@ export const formats: InstructionFormat[] = [
         length: 4
     },
     {
+        formatName: "RS-a-range",
+        // STM (and similarly-shaped instructions like LM) - op1/op2 are the first/last register
+        // in the range (wrapping from R15 back to R0 if op2's number is lower), op3 is the D(B)
+        // address to store/load them at.
+        operandTypes:["register","register","base-displacement-length"],
+        length: 4
+    },
+    {
         formatName: "My-Branch",
         operandTypes:["register"],
         length: 1
@@ -428,6 +436,16 @@ export const supportedInstructions: InstructionSpec[] = [
         mnemonic: "UNPK",
         name: "Unpack (packed -> zoned decimal)",
         format: findFormat("SS-b"),
+    },
+    {
+        mnemonic: "STM",
+        name: "Store Multiple(32)",
+        format: findFormat("RS-a-range"),
+    },
+    {
+        mnemonic: "LM",
+        name: "Load Multiple(32)",
+        format: findFormat("RS-a-range"),
     }
 
     /*
