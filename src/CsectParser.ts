@@ -53,15 +53,21 @@ function registerTokenToName(token: string, equates: Map<string, number>): Regis
     return n === null ? null : (`R${n}` as RegisterName);
 }
 
-export function csectParser(preCode: string[], codeSegment: string[], machineState: IMachineState){
+// Parses one CSECT's own preCode+codeSegment (see AsmViewProvider.interpret_code, which now calls
+// this once per discovered CSECT rather than once for the whole file) and returns that CSECT's
+// own parsed instructions and equate table, rather than writing machineState.parsedCode/equates
+// directly - the caller decides where each CSECT's result goes. USING/DROP side effects (base
+// register writes via loadDSECTOffset) still apply straight to machineState, since those are
+// meant to establish that CSECT's own addressability on the shared, real register file.
+export function csectParser(preCode: string[], codeSegment: string[], machineState: IMachineState): { parsedCode: Instruction[], equates: Map<string, number> } {
     let inError = 0;
     let errorLine = 0;
     let parsedCodeLines: Instruction[] = [];
     let curUsings: UsingEntry[] = [];
     let csectsFound: string[] = [];
     // Real HLASM sees the whole program before generating code, so a register equate is typically
-    // declared once at the top (in what ends up as preCode once the user highlights just the
-    // executable body) and used throughout - scan both halves before parsing any operands.
+    // declared once at the top (in what ends up as this CSECT's own preCode) and used throughout -
+    // scan both halves before parsing any operands.
     let equates = buildEquates([...preCode, ...codeSegment]);
     // op1/op2's catch-all (`-?\w+`) and each typed literal (`=?[FP]'-?\d+'`) allow a leading minus,
     // so signed forms like `LHI R1,-5` or `A R4,=F'-2'` capture as op2 correctly - since op2 is
@@ -77,20 +83,12 @@ export function csectParser(preCode: string[], codeSegment: string[], machineSta
         }
         let parsedStrs = thisLine.match(codeLineRegex);
         if(!parsedStrs){
-            // Use other regex to see if it's CSECT
-            let csectRegex = /^(?<label>\S+)\s+(?<instr>\w+)\s+/;
-            parsedStrs = thisLine.match(csectRegex);
-            if(!parsedStrs){
-                // Line failed or is blank, skip and continue
-                continue;
-            }
-            let parsedGroups = parsedStrs.groups;
-            if(!parsedGroups){
-                // Didn't match the Regex groups, continue
-                continue;
-            }
-            if(parsedGroups.instr === 'CSECT'){
-                csectsFound.push(parsedGroups.label);
+            // codeLineRegex always requires an operand, but a bare CSECT (labeled or not) never
+            // has one - fall back to a lenient tokenizer (third token optional, label optional)
+            // just to catch that case, same as the codeSegment loop below.
+            let bareTokens = (thisLine.match(/^(\S+)?\s+(\S+)(?:\s+(\S+))?/) || []).slice(1);
+            if (bareTokens[1] === 'CSECT') {
+                csectsFound.push(bareTokens[0] || '');
             }
             continue;
         }
@@ -147,6 +145,14 @@ export function csectParser(preCode: string[], codeSegment: string[], machineSta
                 console.log("Skipping blank line", i);
                 continue;
             }
+            // codeLineRegex always requires an operand, but a bare `CSECT` (labeled or not) never
+            // has one - it would otherwise show a false "could not parse" error on every load,
+            // since a CSECT's own header line is always the first line of its own codeSegment.
+            const bareTokens = (thisLine.match(/^(\S+)?\s+(\S+)(?:\s+(\S+))?/) || []).slice(1);
+            if (bareTokens[1] === 'CSECT') {
+                csectsFound.push(bareTokens[0] || '');
+                continue;
+            }
             showError(new Error(`Line ${i+1}: Could not parse '${thisLine.trim()}' as a valid instruction. Skipping this line.`));
             continue;
         }
@@ -157,6 +163,12 @@ export function csectParser(preCode: string[], codeSegment: string[], machineSta
         }
         if(parsedGroups.instr === 'CSECT'){
             csectsFound.push(parsedGroups.op1);
+            continue;
+        } else if (parsedGroups.instr === 'AMODE' || parsedGroups.instr === 'RMODE') {
+            // Assembler directives, not real instructions - harmless to skip. Every CSECT's own
+            // body is now always parsed in full (see AsmViewProvider.interpret_code), so these
+            // always show up here rather than sometimes living outside a manually-highlighted
+            // selection the way they used to.
             continue;
         } else if (parsedGroups.instr === 'USING') {
             let usingReg = registerTokenToName(parsedGroups.op2, equates);
@@ -256,9 +268,7 @@ export function csectParser(preCode: string[], codeSegment: string[], machineSta
         //TODO: Rework to get better error message output
         showError(new Error("Errors found in code. Affected lines were skipped."));
     }
-    machineState.parsedCode = parsedCodeLines;
-    machineState.equates = Object.fromEntries(equates);
-    return;
+    return { parsedCode: parsedCodeLines, equates };
 }
 
 function parseOperand(operand: string, machine: IMachineState, curUsings: UsingEntry[], equates: Map<string, number>, expectedType?: OperandType): Operand | null {

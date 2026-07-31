@@ -4,7 +4,7 @@ import { dsect_parser } from './DsectParser';
 import Memory, { IMemoryBank } from './Memory';
 import { csectParser } from './CsectParser';
 import { execute } from './execute';
-import { DCinterface } from "./ParserInterfaces";
+import { DCinterface, Instruction } from "./ParserInterfaces";
 import { off } from 'process';
 import { editorHighlight } from './execute';
 
@@ -44,6 +44,14 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
     // execute() runs far faster than that round trip and would otherwise blow straight past
     // wherever the breakpoint was by the time a stop request came back.
     private breakpoints: Set<number>;
+    // The preCode/codeSegment line arrays behind each entry in machineState.csects, cached at
+    // Load time so switchCsect can cheaply re-run csectParser for whichever CSECT becomes active
+    // (re-establishing its own USING addressability on the shared register file) without needing
+    // to re-read the editor or re-slice the whole module again. preCodeLines/codeSegmentLines
+    // always cover the CSECT's FULL body (needed so USING/DSECT/equate resolution sees the whole
+    // thing) - csectStartLine/displayStart/displayEnd are what let interpret_code trim the
+    // RESULT down to just the highlighted subset (see trimToDisplayRange).
+    private discoveredCsects: { name: string, preCodeLines: string[], codeSegmentLines: string[], csectStartLine: number, displayStart: number, displayEnd: number }[];
     // Registers WRITTEN by the most recently executed instruction, regardless of whether the
     // value actually ended up different (e.g. `LA R4,10` when R4 is already 10 still counts) -
     // reset before each instruction, populated via the Proxy set up in trackRegisterWrites, and
@@ -138,6 +146,7 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
         this.touchedRegisters = new Set();
         this.stepHistory = [];
         this.breakpoints = new Set();
+        this.discoveredCsects = [];
         this.machineState = {
             registers: {
                 R0: 0n,
@@ -164,6 +173,8 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
             conditionCode: 0,
             memory: new Memory(),
             parsedCode: [],
+            csects: [],
+            activeCsectIndex: 0,
             dsectParsed: [],
             DClist: [],
             LogoUri: "",
@@ -231,6 +242,11 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
                         this.runInterpreterSBSBack();
                         break;
                     }
+                case 'switch-csect':
+                    {
+                        this.switchCsect(data.index);
+                        break;
+                    }
                 case 'reset-machine-state':
                     {
                         //Initilize registers to zero
@@ -269,6 +285,10 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
 
                         this.machineState.parsedCode.splice(0, this.machineState.parsedCode.length); //Clear the allocated instructions within the CSECT.
 
+                        this.machineState.csects = [];
+                        this.machineState.activeCsectIndex = 0;
+                        this.discoveredCsects = [];
+
                         this.machineState.dsectParsed.splice(0, this.machineState.dsectParsed.length); //Clear the allocated labeles within the DSECT.
 
                         this.machineState.equates = {};    //Clear the equate symbol table.
@@ -304,7 +324,12 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
 		});
     }
     
-    //interpret function that pulls highlighted code and moves it to view/processing
+    // Interpret function that finds every CSECT in the module and parses each one independently,
+    // using each CSECT's FULL body for context (USING/DSECT/equate resolution) - but what actually
+    // ends up shown and executable for a CSECT is trimmed down to just the lines overlapping the
+    // current editor selection (the whole CSECT, if there's no selection or it covers all of it).
+    // A CSECT only appears at all if the selection overlaps it somewhere; the rest are discovered
+    // but simply not shown, so a later selection change can narrow or widen the list.
     public interpret_code() {
         this.machineState.memory = new Memory();
         this.machineState.psw = 0;
@@ -317,29 +342,109 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
             // before updateUI() ever ran, leaving the webview stuck with no visible error.
             this.displayError(e as Error);
         }
-        let [codePlaintext, startLine] = highlighted_section();
-        let preCodePlaintext = get_up_to_highlighted_code();
-        this.machineState.rawCode = codePlaintext;
-        this.machineState.hiStart = +startLine;
-        try{
-            csectParser(preCodePlaintext.split("\n"), codePlaintext.split("\n"), this.machineState);
-        } catch (e) {
-            this.displayError(e as Error);
+
+        const moduleLines = get_entire_module().split("\n");
+        const regions = findCsectRegions(moduleLines);
+        const selectedRange = get_selected_line_range();
+        const overlapsSelection = (region: CsectRegion) =>
+            !selectedRange || (region.startLine <= selectedRange.end && region.endLine > selectedRange.start);
+        const keptRegions = regions.filter(overlapsSelection);
+
+        this.discoveredCsects = keptRegions.map(region => ({
+            name: region.name,
+            preCodeLines: moduleLines.slice(0, region.startLine),
+            codeSegmentLines: moduleLines.slice(region.startLine, region.endLine),
+            csectStartLine: region.startLine,
+            // Clamped to the CSECT's own bounds, so a selection spanning past either edge (or a
+            // missing/empty selection) still just shows that whole CSECT.
+            displayStart: selectedRange ? Math.max(region.startLine, selectedRange.start) : region.startLine,
+            displayEnd: selectedRange ? Math.min(region.endLine, selectedRange.end + 1) : region.endLine,
+        }));
+
+        // Built in REVERSE file order so csect 0 (the default active one) is parsed LAST - its
+        // own USING statements are then the ones left in effect on the shared register file once
+        // this loop finishes, without needing a redundant re-parse (and duplicate error popups)
+        // just to re-establish its addressing right after.
+        let mergedEquates: Record<string, number> = {};
+        const built: IMachineState['csects'] = new Array(this.discoveredCsects.length);
+        for (let i = this.discoveredCsects.length - 1; i >= 0; i--) {
+            const csect = this.discoveredCsects[i];
+            try {
+                const { parsedCode, equates } = csectParser(csect.preCodeLines, csect.codeSegmentLines, this.machineState);
+                mergedEquates = { ...mergedEquates, ...Object.fromEntries(equates) };
+                built[i] = {
+                    name: csect.name,
+                    rawCode: moduleLines.slice(csect.displayStart, csect.displayEnd).join("\n"),
+                    hiStart: csect.displayStart,
+                    parsedCode: trimToDisplayRange(parsedCode, csect.csectStartLine, csect.displayStart, csect.displayEnd),
+                };
+            } catch (e) {
+                this.displayError(e as Error);
+                built[i] = { name: csect.name, rawCode: '', hiStart: csect.displayStart, parsedCode: [] };
+            }
         }
+        this.machineState.csects = built;
+        this.machineState.equates = mergedEquates;
+
+        if (built.length === 0) {
+            this.machineState.rawCode = '';
+            this.machineState.parsedCode = [];
+            this.displayError(new Error("No CSECT found in the current selection."));
+        } else {
+            // Just mirror csect 0's fields - no need to re-run csectParser again here, since the
+            // reverse-order loop above already left its own USING statements in effect.
+            this.machineState.activeCsectIndex = 0;
+            this.machineState.rawCode = built[0].rawCode;
+            this.machineState.hiStart = built[0].hiStart;
+            this.machineState.parsedCode = built[0].parsedCode;
+            this.machineState.psw = 0;
+        }
+
         // Reset AFTER csectParser, not before - USING lines in the pre-code can write a base
         // register as a side effect of resolving a DSECT offset, which would otherwise show up
         // as "touched" on load even though no instruction has executed yet. Clearing in place
         // (not reassigning) so trackRegisterWrites' Proxy - which closes over this exact Set
         // instance - keeps writing into the same object future reads will see.
         this.touchedRegisters.clear();
-        console.log(this.machineState);
         this.updateUI();
-        console.log(codePlaintext);
 
         if (this._view) {
             this._view.show?.(true); // `show` is not implemented in 1.49 but is for 1.50 insiders
             this.updateUI();
         }
+    }
+
+    // Makes csects[index] the active one: mirrors its rawCode/hiStart/parsedCode into the
+    // top-level fields execute.ts and the Code panel already read, resets psw to 0, then re-runs
+    // just that CSECT's own preCode/codeSegment scan to re-establish ITS OWN USING addressability
+    // on the shared register file - registers/memory/condition code/step history are otherwise
+    // left exactly as they were (see switchCsect).
+    private activateCsect(index: number) {
+        const csect = this.machineState.csects[index];
+        const cached = this.discoveredCsects[index];
+        if (!csect || !cached) return;
+        this.machineState.activeCsectIndex = index;
+        this.machineState.rawCode = csect.rawCode;
+        this.machineState.hiStart = csect.hiStart;
+        this.machineState.parsedCode = csect.parsedCode;
+        this.machineState.psw = 0;
+        try {
+            csectParser(cached.preCodeLines, cached.codeSegmentLines, this.machineState);
+        } catch (e) {
+            this.displayError(e as Error);
+        }
+    }
+
+    // Handler for the Code panel's CSECT dropdown. Registers, memory, condition code, and
+    // step-back history are shared/persistent across CSECTs (matching how one real load module's
+    // CSECTs all share the same register file) - only the active code and PSW change.
+    public switchCsect(index: number) {
+        if (this.running) return;
+        this.activateCsect(index);
+        this.touchedRegisters.clear();
+        this.machineState.memory.touched.clear();
+        this._view?.show?.(true);
+        this.updateUI();
     }
     
     //runner for when run button pressed
@@ -627,33 +732,63 @@ function get_entire_module() {
     return module_text;
 }
 
-// gets code before and through section user highlights
-function get_up_to_highlighted_code(){
-    const editor = vscode.window.activeTextEditor;
-    if (!editor) return '';
-    const selection = editor.selection;
-    // selection.start.line - 1 would be negative when the selection starts at the very first
-    // line (e.g. Ctrl+A selecting the whole module) - vscode.Position throws on a negative line
-    // number, which previously escaped uncaught here and aborted the load silently. There's
-    // nothing before line 0 anyway, so there's simply no preCode in that case.
-    if(selection && !selection.isEmpty && selection.start.line > 0) {
-        const selectionRange = new vscode.Range(0, 0, selection.start.line - 1, 72);
-        const upToHighlight = editor.document.getText(selectionRange);
-        return upToHighlight;
+interface CsectRegion { name: string; startLine: number; endLine: number; }
+
+// Scans the whole module for CSECT boundaries: each CSECT runs from its own CSECT statement up
+// to (but excluding) whichever comes first - another CSECT, a DSECT, or EOF - mirroring the same
+// "closed by another DSECT, a CSECT, or EOF" rule interpret_dsect() already applies to DSECTs.
+function findCsectRegions(lines: string[]): CsectRegion[] {
+    const regions: CsectRegion[] = [];
+    let current: CsectRegion | null = null;
+
+    for (let i = 0; i < lines.length; i++) {
+        if (lines[i][0] === '*') continue;
+
+        // Third token optional, same lenient tokenizer interpret_dsect() uses - a bare `CSECT`
+        // with no operand would otherwise fail to match at all.
+        const tokens = (lines[i].match(/^(\S+)?\s+(\S+)(?:\s+(\S+))?/) || []).slice(1);
+        const instr = tokens[1];
+
+        if (instr === 'CSECT' || instr === 'DSECT') {
+            if (current) {
+                current.endLine = i;
+                regions.push(current);
+                current = null;
+            }
+            if (instr === 'CSECT') {
+                current = { name: tokens[0] || '', startLine: i, endLine: lines.length };
+            }
+        }
     }
-    return '';
+    if (current) regions.push(current);
+    return regions;
 }
 
-//gets section of code that user highlights and returns it as string
-function highlighted_section() {
+// A CSECT's parsedCode is built from its FULL body (codeSegmentLines run start-to-end through
+// csectParser), so USING/DSECT/equate resolution sees the whole thing regardless of what's
+// highlighted - this is what actually restricts what ends up shown/executable to just the
+// [displayStart, displayEnd) subset. `codeLine.lineNum` is relative to csectStartLine as parsed;
+// each kept instruction gets it re-expressed relative to displayStart instead, since that's what
+// machine.hiStart will be for this CSECT once activated - the same relationship the Code panel
+// and execute.ts's editorHighlight() already assume (hiStart + lineNum = absolute editor line).
+function trimToDisplayRange(parsedCode: Instruction[], csectStartLine: number, displayStart: number, displayEnd: number): Instruction[] {
+    return parsedCode
+        .filter(instr => {
+            const absoluteLine = csectStartLine + instr.codeLine.lineNum;
+            return absoluteLine >= displayStart && absoluteLine < displayEnd;
+        })
+        .map(instr => ({
+            ...instr,
+            codeLine: { ...instr.codeLine, lineNum: (csectStartLine + instr.codeLine.lineNum) - displayStart },
+        }));
+}
+
+// The current editor selection's line range, or null if there's no selection (or it's empty) -
+// the caller treats null as "everything", matching how selecting the whole module already works.
+function get_selected_line_range(): { start: number, end: number } | null {
     const editor = vscode.window.activeTextEditor;
-    if (!editor) return ['',''];
-    
+    if (!editor) return null;
     const selection = editor.selection;
-    if (selection && !selection.isEmpty) {
-        const selectionRange = new vscode.Range(selection.start.line, 0, selection.end.line, 72);
-        const highlighted = editor.document.getText(selectionRange);
-        return [highlighted, String(selection.start.line)];
-    }
-    return ['',''];
+    if (!selection || selection.isEmpty) return null;
+    return { start: selection.start.line, end: selection.end.line };
 }

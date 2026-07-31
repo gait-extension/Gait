@@ -457,7 +457,7 @@ function TrashIcon() {
 }
 
 function CodePanel() {
-    const { machine } = useMachineStore();
+    const { machine, switchCsect } = useMachineStore();
     const { accentColor, accentTextColor } = useThemeStore();
     const [tab, setTab] = useState<'CODE' | 'WTO'>('CODE');
 
@@ -505,6 +505,20 @@ function CodePanel() {
             <PanelHeader>
                 <TabButton label="Code" active={tab === 'CODE'} onClick={() => setTab('CODE')}/>
                 <TabButton label="WTO" active={tab === 'WTO'} onClick={() => setTab('WTO')} dot={hasNewWto}/>
+                {machine.csects.length > 0 && (
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginLeft: 'auto' }}>
+                        <span style={{ color: DIM, fontSize: 11, fontFamily: UI_FONT, textTransform: 'uppercase' }}>CSECT:</span>
+                        <select
+                            value={machine.activeCsectIndex}
+                            onChange={(evt) => switchCsect(Number(evt.target.value))}
+                            style={{ background: PANEL_BG, color: 'white', border: BORDER, fontSize: 11, fontFamily: MONO }}
+                        >
+                            {machine.csects.map((csect, i) => (
+                                <option key={i} value={i}>{csect.name || `CSECT ${i + 1}`}</option>
+                            ))}
+                        </select>
+                    </div>
+                )}
             </PanelHeader>
             <PanelBody>
                 {tab === 'CODE'

@@ -44,6 +44,7 @@ export interface MachineStore {
     runInterpreter: () => void;
     runInterpreterSBS: () => void;
     runInterpreterSBSBack: () => void;
+    switchCsect: (index: number) => void;
     newWto: (input: string) => void;
     setMem: (page: number, idx: number, value: string) => void;
     setFieldValue: (address: number, dstype: string, bytelength: number, raw: string) => void;
@@ -88,6 +89,8 @@ const useMachineStore = create<MachineStore>((_set, get) => {
             conditionCode: 0,
             pswStored: 0,
             parsedCode: [],
+            csects: [],
+            activeCsectIndex: 0,
             dsectParsed: [],
             wto: '',
             registers: {
@@ -154,6 +157,13 @@ const useMachineStore = create<MachineStore>((_set, get) => {
         runInterpreterSBSBack: () => {
             VsCodeApi.postMessage({
                 type: 'step-back',
+            });
+        },
+
+        switchCsect: (index: number) => {
+            VsCodeApi.postMessage({
+                type: 'switch-csect',
+                index,
             });
         },
 

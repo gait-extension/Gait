@@ -38,6 +38,7 @@ EBCDEMO  CSECT
 EBCDEMO  AMODE 31
 EBCDEMO  RMODE ANY
 *                                Save caller registers
+         USING DSA,R13
          STM   R14,R12,12(R13)   R13 points to a 'pseudo stack'
          LR    R12,R15           Establish R12 as our base register
          LA    R0,DSA_LEN        Length of memory to acquire
@@ -46,7 +47,6 @@ EBCDEMO  RMODE ANY
          ST    R13,4(,R1)        Backward chain
          ST    R1,8(,R13)        Forward chain
          LR    R13,R1
-         USING DSA,R13
 MAIN     DS    0H
 *
 * Test 1: write several different character strings into memory as

@@ -50,11 +50,21 @@ export function deserializeMachine(json: string) {
     return state;
 }
 
+// One discovered CSECT's own code, independent of any other CSECT in the same module - mirrors
+// dsectParsed's per-DSECT array shape so the Code panel's CSECT dropdown can enumerate these the
+// same way the Memory panel's DSECT dropdown enumerates dsectParsed.
+export interface CsectSection {
+    name: string;
+    rawCode: string;
+    hiStart: number;
+    parsedCode: Instruction[];
+}
+
 interface IMachineState {
     registers: {
         [R in RegisterName]: bigint
     };
-    
+
     psw: number;    //Program status word which contains the ILC, CC, Program Mask and the Instruction Address
     pswStored: number;  //Return address is stored after a jump for example.
     conditionCode: number; //Status bits represents the condition code for an instruction.
@@ -63,6 +73,12 @@ interface IMachineState {
     dsectParsed: DSinterface[][];     //Contains parsed data derived from DSECT i.e label, Defined Constant Values.
     DClist: DCinterface[];
     parsedCode: Instruction[];      //Contains pasrsed instruction data from the CSECT
+    // Every CSECT discovered in the module (that overlaps the current selection - see
+    // AsmViewProvider.interpret_code) - rawCode/hiStart/parsedCode above always mirror
+    // csects[activeCsectIndex], kept as their own top-level fields so execute.ts and the Code
+    // panel don't need to know about multi-CSECT support at all.
+    csects: CsectSection[];
+    activeCsectIndex: number;
     wto: string;
     didJump?: boolean;
     LogoUri: string;
