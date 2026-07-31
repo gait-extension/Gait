@@ -12,11 +12,11 @@ export function nextRegister(reg: RegisterName): RegisterName {
 }
 
 // Walks forward from `machine.psw`, skipping entries whose parsed format is a no-op placeholder
-// (e.g. DS reservations), to find the source line the next real instruction sits on. Shared by
-// the webview (to highlight that line, and match it against user-set breakpoints for display)
-// and the extension host's run loop (to decide, on the exact same line numbering, whether the
-// instruction about to execute is one the user flagged) so both always agree on which line the
-// PSW is "sitting on".
+// (e.g. DS reservations), to find the source line the next real instruction sits on. Used by
+// execute.ts both to decide whether that line is still within the highlighted range (and update
+// the frozen "last highlighted" line the webview actually displays/scrolls to) and, in the
+// extension host's run loop, to check that same line against user-set breakpoints - so both stay
+// in agreement about which line the PSW is "sitting on".
 export function getCurrentLineIdx(machine: IMachineState): number {
     let idx = machine.psw;
     while (idx < machine.parsedCode.length && machine.parsedCode[idx].spec.format.formatName === 'Dummy') {
@@ -57,6 +57,7 @@ export interface CsectSection {
     name: string;
     rawCode: string;
     hiStart: number;
+    hiEnd: number;
     parsedCode: Instruction[];
 }
 
@@ -66,6 +67,10 @@ interface IMachineState {
     };
 
     psw: number;    //Program status word which contains the ILC, CC, Program Mask and the Instruction Address
+    // The PSW execution actually started at for the active CSECT - the first instruction within
+    // its highlighted range, which isn't always 0 (see AsmViewProvider.interpret_code's
+    // findInitialPsw). psw resets to this, not a hardcoded 0, once the run ends.
+    initialPsw: number;
     pswStored: number;  //Return address is stored after a jump for example.
     conditionCode: number; //Status bits represents the condition code for an instruction.
     rawCode: string;
@@ -78,7 +83,7 @@ interface IMachineState {
     DClist: DCinterface[];
     parsedCode: Instruction[];      //Contains pasrsed instruction data from the CSECT
     // Every CSECT discovered in the module (that overlaps the current selection - see
-    // AsmViewProvider.interpret_code) - rawCode/hiStart/parsedCode above always mirror
+    // AsmViewProvider.interpret_code) - rawCode/hiStart/hiEnd/parsedCode above always mirror
     // csects[activeCsectIndex], kept as their own top-level fields so execute.ts and the Code
     // panel don't need to know about multi-CSECT support at all.
     csects: CsectSection[];
@@ -87,6 +92,27 @@ interface IMachineState {
     didJump?: boolean;
     LogoUri: string;
     hiStart: number;
+    // Exclusive end (absolute line) of the active CSECT's own highlighted/selected range - a
+    // branch landing outside [hiStart, hiEnd) is still honored (e.g. a call to a subroutine
+    // elsewhere in the same CSECT), but plain sequential fallthrough past this boundary ends the
+    // run, same as always reaching the true end of the code (see execute.ts).
+    hiEnd: number;
+    // Whether the line last executed fell within [hiStart, hiEnd) - lets execute() tell "just
+    // fell through past the edge of the highlighted range" apart from "already running in
+    // subroutine code that was explicitly branched to".
+    wasInRange: boolean;
+    // Absolute line of the instruction currently queued to run next - what the Code panel and the
+    // real editor's decoration actually highlight, kept as its own field (rather than derived
+    // live from psw) so it can be explicitly reset to the run's starting line once execution ends
+    // (see AsmViewProvider.resetPswToStart/execute()'s postamble) - at that point it's the run's
+    // first instruction again, which genuinely IS what a further Step/Run executes next, so it's
+    // shown as queued/highlighted like any other real next instruction.
+    lastHighlightedLine: number;
+    // Every absolute line that has been executed at least once this run (including ones outside
+    // the highlighted range, reached via an explicit branch to a subroutine elsewhere in the
+    // CSECT) - the Code panel syntax-highlights these permanently, alongside the highlighted
+    // range itself, instead of only the line currently queued.
+    executedLines: number[];
     equates: Record<string, number>;   //Symbol table built from `NAME EQU <number>` lines (see CsectParser's buildEquates)
     // Incremented once per "Load Assembly Code" (and Clear), regardless of whether the reloaded
     // code is identical to what was already loaded - rawCode alone can't signal that case, since

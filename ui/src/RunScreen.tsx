@@ -2,7 +2,7 @@ import { ChangeEvent, Fragment, PointerEvent as ReactPointerEvent, ReactNode, Re
 import useMachineStore from './MachineStore';
 import useBreakpointStore from './BreakpointStore';
 import useThemeStore, { getContrastColor, darkenHex } from './ThemeStore';
-import { RegisterName, getCurrentLineIdx } from '../../src/IMachineState';
+import { RegisterName } from '../../src/IMachineState';
 import { DSinterface } from '../../src/ParserInterfaces';
 import Memory from '../../src/Memory';
 import { asciiToEbcdic, ebcdicToAscii } from '../../src/Ebcdic';
@@ -494,24 +494,29 @@ function CodePanel() {
     const moduleLines = machine.moduleText ? machine.moduleText.split('\n').map(line => line.trimEnd()) : [];
 
     // Every loaded CSECT's own active/displayed range, in absolute (whole-module) line numbers -
-    // these are the only lines shown in color; everything else (other CSECTs, DSECTs, comments
-    // outside any CSECT, or parts of a CSECT excluded by the editor selection) is grayed out.
+    // shown in color; everything else (other CSECTs, DSECTs, comments outside any CSECT, or parts
+    // of a CSECT excluded by the editor selection) is grayed out, UNLESS execution has actually
+    // reached it (e.g. a subroutine reached by a branch out of the highlighted range) - once run,
+    // a line stays colored permanently to show it's part of the executed path.
     const activeRanges = machine.csects.map(csect => ({
         start: csect.hiStart,
         end: csect.hiStart + (csect.rawCode ? csect.rawCode.split('\n').length : 0),
     }));
-    const isActiveLine = (absLineIdx: number) => activeRanges.some(r => absLineIdx >= r.start && absLineIdx < r.end);
+    const executedLineSet = new Set(machine.executedLines);
+    const isActiveLine = (absLineIdx: number) =>
+        activeRanges.some(r => absLineIdx >= r.start && absLineIdx < r.end) || executedLineSet.has(absLineIdx);
 
-    // Breakpoints are stored relative to the ACTIVE csect's own hiStart (matching how
-    // execute.ts's getCurrentLineIdx/breakpoint check work) - only lines within that specific
-    // csect's range convert to a meaningful breakpoint index.
-    const activeCsectStart = machine.hiStart;
-    const activeCsectEnd = machine.hiStart + (machine.rawCode ? machine.rawCode.split('\n').length : 0);
-    const isInActiveCsect = (absLineIdx: number) => absLineIdx >= activeCsectStart && absLineIdx < activeCsectEnd;
-
-    const currentLineIdx = getCurrentLineIdx(machine);
-    const currentAbsLineIdx = currentLineIdx >= 0 ? machine.hiStart + currentLineIdx : -1;
+    // codeLine.lineNum (and so breakpoints, keyed on it via getCurrentLineIdx) is now always an
+    // absolute file line - a branch can leave the highlighted range entirely (e.g. into a
+    // subroutine written elsewhere in the same CSECT, see execute.ts), so a breakpoint has to be
+    // settable anywhere in the file too, not just within whatever's currently colored.
     const { breakpoints, toggleBreakpoint } = useBreakpointStore();
+
+    // Once a run ends, psw/lastHighlightedLine get reset back to the run's starting instruction
+    // (see execute()'s postamble / AsmViewProvider.resetPswToStart) - that instruction genuinely
+    // IS what a further Step/Run executes next, so it's shown as queued/highlighted normally,
+    // same as any other real next instruction.
+    const currentAbsLineIdx = machine.lastHighlightedLine;
 
     let nextInstr = machine.parsedCode[machine.psw];
     if (nextInstr?.codeLine.operation === 'DS') {
@@ -565,8 +570,8 @@ function CodePanel() {
                                         highlighted={i === currentAbsLineIdx}
                                         accentColor={accentColor}
                                         rowRef={i === currentAbsLineIdx ? highlightedRowRef : undefined}
-                                        hasBreakpoint={isInActiveCsect(i) && breakpoints.has(i - activeCsectStart)}
-                                        onToggleBreakpoint={() => { if (isInActiveCsect(i)) toggleBreakpoint(i - activeCsectStart); }}
+                                        hasBreakpoint={breakpoints.has(i)}
+                                        onToggleBreakpoint={() => toggleBreakpoint(i)}
                                     />
                                 ))}
                             </div>
@@ -711,15 +716,12 @@ function CodeLineRow(props: { lineNum: number, text: string, active: boolean, hi
     // current line (whose background is the full accent color) - a dot in that same full
     // strength color would disappear into it, so it's always dimmed rather than full strength.
     const dotColor = darkenHex(props.accentColor, 0.4);
-    // A line outside every loaded CSECT's own range isn't a real breakpoint target - the click
-    // handler is already a no-op for it (see CodePanel), so the gutter shouldn't invite a click.
-    const gutterInteractive = props.active;
     return (
         <div ref={props.rowRef} style={{ display: 'flex', width: '100%', boxSizing: 'border-box', gap: 11, padding: '0 8px', background: props.highlighted ? props.accentColor : 'transparent' }}>
             <div
                 onClick={props.onToggleBreakpoint}
-                title={gutterInteractive ? (props.hasBreakpoint ? 'Remove breakpoint' : 'Set breakpoint') : undefined}
-                style={{ display: 'flex', alignItems: 'center', gap: 5, cursor: gutterInteractive ? 'pointer' : 'default', minWidth: 28 }}
+                title={props.hasBreakpoint ? 'Remove breakpoint' : 'Set breakpoint'}
+                style={{ display: 'flex', alignItems: 'center', gap: 5, cursor: 'pointer', minWidth: 28 }}
             >
                 <div style={{
                     width: 7,

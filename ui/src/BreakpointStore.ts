@@ -1,10 +1,9 @@
 import { create } from "zustand";
 import VsCodeApi from "./VsCodeApi";
 
-// Breakpoints are keyed by the same relative `codeLine.lineNum` used to match a parsed
-// instruction back to its source line (see getCurrentLineIdx in src/IMachineState.ts) - not the
-// absolute displayed line number, since that shifts with `hiStart` depending on where in the
-// file the loaded selection started.
+// Breakpoints are keyed by the same absolute `codeLine.lineNum` used to match a parsed
+// instruction back to its source line (see getCurrentLineIdx in src/IMachineState.ts) - which is
+// also the Code panel's own row index, so no conversion is needed either way.
 export interface BreakpointStore {
     breakpoints: Set<number>;
     toggleBreakpoint: (line: number) => void;

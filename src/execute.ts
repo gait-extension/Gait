@@ -1,4 +1,4 @@
-import IMachineState, { nextRegister, RegisterName, RegisterNames } from "./IMachineState";
+import IMachineState, { nextRegister, RegisterName, RegisterNames, getCurrentLineIdx } from "./IMachineState";
 import * as vscode from 'vscode';
 import { Operand } from "./ParserInterfaces";
 import ALU, { ALUOp } from "./ALU";
@@ -68,21 +68,51 @@ const myDecorationType = vscode.window.createTextEditorDecorationType({
 let comment = 0;
 let range = new vscode.Range(comment, 0, comment, 72);
 
-
+// Clears editorHighlight's comment-line drift compensation - called whenever code is freshly
+// loaded or a different CSECT is activated, rather than inferring "fresh run" from psw === 0
+// (psw's starting value now depends on where the highlighted range begins, not always 0).
+export function resetExecutionState() {
+    comment = 0;
+}
 
 export function execute(machine: IMachineState): boolean {
-
-
-
-    if(machine.psw === 0){
-        comment = 0;
-    } 
 
     if (machine.psw >= machine.parsedCode.length) {
         vscode.window.showInformationMessage('Reached End of Selected Code');
         return false;
     }
-    
+
+    // Whether the instruction about to run was reached by an explicit jump/branch, rather than
+    // simply falling through from the previous one - read before it gets reset below.
+    const arrivedViaJump = machine.didJump;
+
+    const currentLine = getCurrentLineIdx(machine);
+    if (currentLine === -1) {
+        vscode.window.showInformationMessage('Reached End of Selected Code');
+        return false;
+    }
+
+    // A branch/jump is honored even when it lands outside the highlighted range (e.g. a call to
+    // a subroutine written elsewhere in the same CSECT that the user didn't highlight) - but
+    // plain sequential fallthrough past the edge of what was actually selected isn't; that just
+    // means whatever comes next in the file isn't part of the highlighted snippet, not that the
+    // user meant to keep running it. Only the moment of leaving a still-in-range run this way
+    // ends execution - once it's legitimately outside (having jumped there on purpose), it keeps
+    // going normally until it falls off the CSECT's own end (caught above) or branches back.
+    const inRange = currentLine >= machine.hiStart && currentLine < machine.hiEnd;
+    if (!inRange && !arrivedViaJump && machine.wasInRange) {
+        vscode.window.showInformationMessage('Reached End of Selected Code');
+        return false;
+    }
+    machine.wasInRange = inRange;
+
+    // Marks this line as part of the executed path (even if it's outside the highlighted range,
+    // e.g. a subroutine reached by a branch) so the Code panel can keep syntax-highlighting it
+    // permanently instead of only while it's the one currently queued.
+    if (!machine.executedLines.includes(currentLine)) {
+        machine.executedLines.push(currentLine);
+    }
+
     let ops = machine.parsedCode[machine.psw].operands;
     let op1: Operand = ops[0] || {baseReg: 0};
     let op2: Operand = ops[1] || {baseReg: 0};
@@ -91,11 +121,6 @@ export function execute(machine: IMachineState): boolean {
     let alu = new ALU(machine);
 
     machine.didJump = false;
-
-    
-    editorHighlight(machine);
-   
-
 
     if (instr === "MVC") {
         let length = op1.length;
@@ -671,15 +696,43 @@ export function execute(machine: IMachineState): boolean {
 
     } else if (instr === "DS") {
         machine.psw++;
-
-        editorHighlight(machine);
         return execute(machine);
         }
-    
 
+
+
+    // Whether the instruction that just ran (BEFORE psw moves below) was itself in the
+    // highlighted range - captured before it's overwritten, so the look-ahead can tell "just fell
+    // through past the edge of the highlighted range" apart from "already continuing normally in
+    // subroutine code that was reached by an earlier jump", exactly like the top-of-function check
+    // does. Without this, a plain (non-jump) instruction anywhere inside an out-of-range
+    // subroutine would look identical to the real fallthrough-past-the-edge case and wrongly end
+    // the run.
+    const ranFromInRange = machine.wasInRange;
 
     if (!machine.didJump) machine.psw++;
 
+    // Looks ahead at the position just landed on: if it wouldn't actually run on a further step
+    // either (fell off the CSECT's own end, or fell through past the highlighted range's edge
+    // without a jump), finalize "reached end" right now - in the SAME step that ran the last real
+    // instruction - instead of leaving one extra do-nothing step to discover it. psw resets back
+    // to the run's start as of this step rather than one late - that first instruction genuinely
+    // IS what a further Step/Run will execute, so it's shown as queued/highlighted like any other
+    // real next instruction, not blanked out.
+    const atCsectEnd = machine.psw >= machine.parsedCode.length;
+    const nextLine = atCsectEnd ? -1 : getCurrentLineIdx(machine);
+    const nextInRange = nextLine !== -1 && nextLine >= machine.hiStart && nextLine < machine.hiEnd;
+    if (atCsectEnd || nextLine === -1 || (!nextInRange && !machine.didJump && ranFromInRange)) {
+        vscode.window.showInformationMessage('Reached End of Selected Code');
+        machine.psw = machine.initialPsw;
+        machine.wasInRange = true;
+        machine.lastHighlightedLine = machine.parsedCode[machine.initialPsw]?.codeLine.lineNum ?? -1;
+        editorHighlight(machine);
+        return false;
+    }
+    machine.wasInRange = nextInRange;
+    machine.lastHighlightedLine = nextLine;
+    editorHighlight(machine);
 
     return true;
 }
@@ -700,41 +753,28 @@ function jump(machine: IMachineState): void {
             i++;
     }
     if (!found){
-        throw new Error(`${machine.parsedCode[machine.psw].spec.mnemonic}: Code Label ${machine.parsedCode[machine.psw].operands[0].constStr} not found in selected section.`);
+        throw new Error(`${machine.parsedCode[machine.psw].spec.mnemonic}: Code Label ${machine.parsedCode[machine.psw].operands[0].constStr} not found in this CSECT.`);
     }
 
     machine.didJump = true;
 }
 export function editorHighlight(machine:IMachineState){
-    //Highlighting Text in Editor for PSW
-    let temp_psw = machine.psw;
-            
-    while(machine.parsedCode[temp_psw].spec.format.formatName === 'Dummy') {
-        if (++temp_psw >= machine.parsedCode.length) return '';
+    const editor = vscode.window.activeTextEditor;
+    // codeLine.lineNum is already an absolute file line, and lastHighlightedLine already accounts
+    // for the Dummy-skip/in-range freeze (see execute()) - no extra walk needed here.
+    if (machine.lastHighlightedLine < 0) {
+        editor?.setDecorations(myDecorationType, []);
+        return '';
     }
 
-    const editor = vscode.window.activeTextEditor;
     if(editor){
-        const decorations: vscode.DecorationOptions[] = [];      
-        let selectionstart = 0;
-        const selection = editor.selection;
-        if (selection && !selection.isEmpty) {
-            selectionstart = selection.start.line;
-        
-        }
-        
-        range = new vscode.Range(machine.hiStart+machine.parsedCode[temp_psw].codeLine.lineNum+comment, 0, machine.hiStart+machine.parsedCode[temp_psw].codeLine.lineNum+comment, 72);
-        // range = new vscode.Range(selectionstart+machine.psw+comment, 0, selectionstart+machine.psw+comment, 72);
+        range = new vscode.Range(machine.lastHighlightedLine+comment, 0, machine.lastHighlightedLine+comment, 72);
         let line = editor.document.getText(range);
-        console.log("selection start: " + selectionstart);
-        console.log("code line: " + line);
         while(line.startsWith("*")){
             comment++;
-            // range = new vscode.Range(selectionstart+machine.psw+comment, 0, selectionstart+machine.psw+comment, 72);
-            range = new vscode.Range(machine.hiStart+machine.parsedCode[temp_psw].codeLine.lineNum+comment, 0, machine.hiStart+machine.parsedCode[temp_psw].codeLine.lineNum+comment, 72);
+            range = new vscode.Range(machine.lastHighlightedLine+comment, 0, machine.lastHighlightedLine+comment, 72);
             line = editor.document.getText(range);
         }
-            editor.setDecorations(myDecorationType, [range]);
-        
+        editor.setDecorations(myDecorationType, [range]);
     }
 }

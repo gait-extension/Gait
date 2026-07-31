@@ -3,7 +3,7 @@ import IMachineState, { deserializeMachine, serializeMachine, getCurrentLineIdx,
 import { dsect_parser } from './DsectParser';
 import Memory, { IMemoryBank } from './Memory';
 import { csectParser } from './CsectParser';
-import { execute } from './execute';
+import { execute, resetExecutionState } from './execute';
 import { DCinterface, Instruction } from "./ParserInterfaces";
 import { off } from 'process';
 import { editorHighlight } from './execute';
@@ -23,6 +23,16 @@ interface MachineSnapshot {
     // genuinely looked at this point in history, instead of just going blank.
     touchedRegisters: RegisterName[];
     touchedAddresses: number[];
+    // Changes every step just like psw does (see execute.ts) - needs the same undo treatment so
+    // stepping back leaves the highlighted line and in-range bookkeeping matching wherever
+    // execution actually was at that point in history, rather than where the undone instruction
+    // left off.
+    wasInRange: boolean;
+    lastHighlightedLine: number;
+    // A copy of executedLines from right before the undone instruction ran - so stepping back
+    // past the first execution of a line un-highlights it again, rather than leaving it marked
+    // as executed forever.
+    executedLines: number[];
 }
 
 // Caps how many instructions "Step Back" can undo - mostly a safety net against unbounded memory
@@ -49,8 +59,9 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
     // (re-establishing its own USING addressability on the shared register file) without needing
     // to re-read the editor or re-slice the whole module again. preCodeLines/codeSegmentLines
     // always cover the CSECT's FULL body (needed so USING/DSECT/equate resolution sees the whole
-    // thing) - csectStartLine/displayStart/displayEnd are what let interpret_code trim the
-    // RESULT down to just the highlighted subset (see trimToDisplayRange).
+    // thing) - csectStartLine/displayStart/displayEnd are what let interpret_code compute where
+    // execution should start and where its highlighted range ends (see toAbsoluteLines,
+    // findInitialPsw).
     private discoveredCsects: { name: string, preCodeLines: string[], codeSegmentLines: string[], csectStartLine: number, displayStart: number, displayEnd: number }[];
     // Registers WRITTEN by the most recently executed instruction, regardless of whether the
     // value actually ended up different (e.g. `LA R4,10` when R4 is already 10 still counts) -
@@ -98,6 +109,9 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
             wto: this.machineState.wto,
             touchedRegisters: Array.from(this.touchedRegisters),
             touchedAddresses: Array.from(this.machineState.memory.touched),
+            wasInRange: this.machineState.wasInRange,
+            lastHighlightedLine: this.machineState.lastHighlightedLine,
+            executedLines: [...this.machineState.executedLines],
         });
         if (this.stepHistory.length > MAX_STEP_HISTORY) {
             this.stepHistory.shift();
@@ -118,6 +132,9 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
         this.machineState.pswStored = snapshot.pswStored;
         this.machineState.conditionCode = snapshot.conditionCode;
         this.machineState.wto = snapshot.wto;
+        this.machineState.wasInRange = snapshot.wasInRange;
+        this.machineState.lastHighlightedLine = snapshot.lastHighlightedLine;
+        this.machineState.executedLines = snapshot.executedLines;
 
         this.touchedRegisters.clear();
         for (const reg of snapshot.touchedRegisters) {
@@ -167,6 +184,7 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
                 R15: 0n,
             },
             psw: 0,
+            initialPsw: 0,
             pswStored: 0,
             wto: '',
             rawCode: '',
@@ -180,6 +198,10 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
             DClist: [],
             LogoUri: "",
             hiStart: 0,
+            hiEnd: 0,
+            wasInRange: true,
+            lastHighlightedLine: -1,
+            executedLines: [],
             equates: {},
             loadCount: 0,
         };
@@ -269,6 +291,8 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
 
 
                         this.machineState.psw = 0;  //Reset the psw.
+                        this.machineState.initialPsw = 0;
+                        this.machineState.executedLines = [];
 
                         this.machineState.pswStored = 0;    //Clear the data out of the psw.
 
@@ -277,6 +301,11 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
                         this.machineState.rawCode = '';    //Initlaize rawCode with empty string to reset.
 
                         this.machineState.moduleText = '';    //Clear the whole-module text shown behind the Code panel.
+
+                        this.machineState.hiEnd = 0;
+                        this.machineState.wasInRange = true;
+                        this.machineState.lastHighlightedLine = -1;
+                        resetExecutionState();    //Clears editorHighlight's comment-line drift compensation.
 
                         this.machineState.conditionCode = 0;   //Reset the condition code.
 
@@ -328,14 +357,17 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
     }
     
     // Interpret function that finds every CSECT in the module and parses each one independently,
-    // using each CSECT's FULL body for context (USING/DSECT/equate resolution) - but what actually
-    // ends up shown and executable for a CSECT is trimmed down to just the lines overlapping the
-    // current editor selection (the whole CSECT, if there's no selection or it covers all of it).
-    // A CSECT only appears at all if the selection overlaps it somewhere; the rest are discovered
-    // but simply not shown, so a later selection change can narrow or widen the list.
+    // keeping each CSECT's FULL body as its parsedCode (not just the lines overlapping the
+    // current editor selection) - so a branch/jump can still reach a label or subroutine outside
+    // the highlighted range. What the selection actually controls is where execution STARTS
+    // (findInitialPsw) and where a plain sequential fallthrough (as opposed to an explicit
+    // branch) still ends the run (hiStart/hiEnd, checked in execute.ts). A CSECT only appears at
+    // all if the selection overlaps it somewhere; the rest are discovered but simply not shown,
+    // so a later selection change can narrow or widen the list.
     public interpret_code() {
         this.machineState.memory = new Memory();
         this.machineState.psw = 0;
+        this.machineState.executedLines = [];
         this.machineState.loadCount++;
         this.stepHistory = [];
         try {
@@ -380,11 +412,14 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
                     name: csect.name,
                     rawCode: moduleLines.slice(csect.displayStart, csect.displayEnd).join("\n"),
                     hiStart: csect.displayStart,
-                    parsedCode: trimToDisplayRange(parsedCode, csect.csectStartLine, csect.displayStart, csect.displayEnd),
+                    hiEnd: csect.displayEnd,
+                    // Kept as the CSECT's FULL body (not trimmed to the display range) so a
+                    // branch can still reach a label/subroutine outside it - see execute.ts.
+                    parsedCode: toAbsoluteLines(parsedCode, csect.csectStartLine),
                 };
             } catch (e) {
                 this.displayError(e as Error);
-                built[i] = { name: csect.name, rawCode: '', hiStart: csect.displayStart, parsedCode: [] };
+                built[i] = { name: csect.name, rawCode: '', hiStart: csect.displayStart, hiEnd: csect.displayEnd, parsedCode: [] };
             }
         }
         this.machineState.csects = built;
@@ -403,6 +438,10 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
         if (built.length === 0) {
             this.machineState.rawCode = '';
             this.machineState.parsedCode = [];
+            this.machineState.hiEnd = 0;
+            this.machineState.initialPsw = 0;
+            this.machineState.wasInRange = true;
+            this.machineState.lastHighlightedLine = -1;
             this.displayError(new Error("No CSECT found in the current selection."));
         } else {
             // Just mirror csect 0's fields - no need to re-run csectParser again here, since the
@@ -410,8 +449,19 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
             this.machineState.activeCsectIndex = 0;
             this.machineState.rawCode = built[0].rawCode;
             this.machineState.hiStart = built[0].hiStart;
+            this.machineState.hiEnd = built[0].hiEnd;
             this.machineState.parsedCode = built[0].parsedCode;
-            this.machineState.psw = 0;
+            // parsedCode now holds the whole CSECT, not just the highlighted subset - execution
+            // still has to start at the first line the user actually selected, not the CSECT's
+            // own first line.
+            const initialPsw = findInitialPsw(built[0].parsedCode, built[0].hiStart);
+            this.machineState.psw = initialPsw;
+            this.machineState.initialPsw = initialPsw;
+            this.machineState.wasInRange = true;
+            this.machineState.lastHighlightedLine = initialPsw >= 0 && initialPsw < built[0].parsedCode.length
+                ? built[0].parsedCode[initialPsw].codeLine.lineNum
+                : -1;
+            resetExecutionState();
             // A real OS loader sets R14 to a genuine return address before a program starts;
             // this interpreter has no caller, so R14 would otherwise stay 0 and round-trip
             // unchanged through a program's own STM/LM epilogue - making its closing `BR R14`
@@ -434,11 +484,12 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
         }
     }
 
-    // Makes csects[index] the active one: mirrors its rawCode/hiStart/parsedCode into the
-    // top-level fields execute.ts and the Code panel already read, resets psw to 0, then re-runs
-    // just that CSECT's own preCode/codeSegment scan to re-establish ITS OWN USING addressability
-    // on the shared register file - registers/memory/condition code/step history are otherwise
-    // left exactly as they were (see switchCsect).
+    // Makes csects[index] the active one: mirrors its rawCode/hiStart/hiEnd/parsedCode into the
+    // top-level fields execute.ts and the Code panel already read, resets psw to the first
+    // instruction in ITS OWN highlighted range, then re-runs just that CSECT's own
+    // preCode/codeSegment scan to re-establish ITS OWN USING addressability on the shared
+    // register file - registers/memory/condition code/step history are otherwise left exactly as
+    // they were (see switchCsect).
     private activateCsect(index: number) {
         const csect = this.machineState.csects[index];
         const cached = this.discoveredCsects[index];
@@ -446,13 +497,35 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
         this.machineState.activeCsectIndex = index;
         this.machineState.rawCode = csect.rawCode;
         this.machineState.hiStart = csect.hiStart;
+        this.machineState.hiEnd = csect.hiEnd;
         this.machineState.parsedCode = csect.parsedCode;
-        this.machineState.psw = 0;
+        const initialPsw = findInitialPsw(csect.parsedCode, csect.hiStart);
+        this.machineState.psw = initialPsw;
+        this.machineState.initialPsw = initialPsw;
+        this.machineState.wasInRange = true;
+        this.machineState.lastHighlightedLine = initialPsw >= 0 && initialPsw < csect.parsedCode.length
+            ? csect.parsedCode[initialPsw].codeLine.lineNum
+            : -1;
+        resetExecutionState();
         try {
             csectParser(cached.preCodeLines, cached.codeSegmentLines, this.machineState);
         } catch (e) {
             this.displayError(e as Error);
         }
+    }
+
+    // Puts psw back where the run started (not a hardcoded 0 - the highlighted range's own first
+    // instruction may sit at some other index) once a run ends, whether by reaching the end of
+    // the code or erroring out. wasInRange/lastHighlightedLine reset alongside it so the Code
+    // panel's highlighted row snaps back to the start too - that first instruction genuinely IS
+    // what a further Step/Run will execute, so it's shown as queued like any other real position.
+    // Note: execute()'s own postamble now handles the normal "reached end of highlighted range"
+    // case internally before returning false, so this mostly matters for the rarer paths that
+    // return false without doing that themselves (a crash, or psw already invalid on entry).
+    private resetPswToStart() {
+        this.machineState.psw = this.machineState.initialPsw;
+        this.machineState.wasInRange = true;
+        this.machineState.lastHighlightedLine = this.machineState.parsedCode[this.machineState.initialPsw]?.codeLine.lineNum ?? -1;
     }
 
     // Handler for the Code panel's CSECT dropdown. Registers, memory, condition code, and
@@ -512,7 +585,7 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
             }
         }
         this.running = false;
-        this.machineState.psw = 0;
+        this.resetPswToStart();
         // Once done, this updates the UI
         this._view?.show?.(true);
         this._view?.webview.postMessage({ type: 'vm-termination', machineState: serializeMachine(this.machineState)});
@@ -529,7 +602,9 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
         //The two code lines below execute instructions
         try {
             let ranInstruction = execute(this.machineState);
-            if(!ranInstruction) this.machineState.psw = 0;
+            if (!ranInstruction) {
+                this.resetPswToStart();
+            }
         } catch (e) {
             this.displayError(e as Error);
         }
@@ -786,21 +861,25 @@ function findCsectRegions(lines: string[]): CsectRegion[] {
 
 // A CSECT's parsedCode is built from its FULL body (codeSegmentLines run start-to-end through
 // csectParser), so USING/DSECT/equate resolution sees the whole thing regardless of what's
-// highlighted - this is what actually restricts what ends up shown/executable to just the
-// [displayStart, displayEnd) subset. `codeLine.lineNum` is relative to csectStartLine as parsed;
-// each kept instruction gets it re-expressed relative to displayStart instead, since that's what
-// machine.hiStart will be for this CSECT once activated - the same relationship the Code panel
-// and execute.ts's editorHighlight() already assume (hiStart + lineNum = absolute editor line).
-function trimToDisplayRange(parsedCode: Instruction[], csectStartLine: number, displayStart: number, displayEnd: number): Instruction[] {
-    return parsedCode
-        .filter(instr => {
-            const absoluteLine = csectStartLine + instr.codeLine.lineNum;
-            return absoluteLine >= displayStart && absoluteLine < displayEnd;
-        })
-        .map(instr => ({
-            ...instr,
-            codeLine: { ...instr.codeLine, lineNum: (csectStartLine + instr.codeLine.lineNum) - displayStart },
-        }));
+// highlighted. `codeLine.lineNum` comes out relative to csectStartLine; this re-expresses it as
+// an absolute file line instead, matching the Code panel's whole-module view and how execute.ts
+// checks a branch target's line. Deliberately NOT filtered down to the display range - a
+// jump/branch has to be able to reach a label outside it (e.g. a subroutine written elsewhere in
+// the same CSECT); execute.ts's own hiStart/hiEnd check is what still ends a plain sequential
+// fallthrough at the highlighted range's edge.
+function toAbsoluteLines(parsedCode: Instruction[], csectStartLine: number): Instruction[] {
+    return parsedCode.map(instr => ({
+        ...instr,
+        codeLine: { ...instr.codeLine, lineNum: csectStartLine + instr.codeLine.lineNum },
+    }));
+}
+
+// Execution has to start at the first line the user actually selected, not the CSECT's own first
+// line, now that parsedCode holds the whole CSECT - finds that instruction's index, or 0 if
+// nothing in the CSECT falls within the display range at all (e.g. an all-comment selection).
+function findInitialPsw(parsedCode: Instruction[], displayStart: number): number {
+    const idx = parsedCode.findIndex(instr => instr.codeLine.lineNum >= displayStart);
+    return idx === -1 ? 0 : idx;
 }
 
 // The current editor selection's line range, or null if there's no selection (or it's empty) -

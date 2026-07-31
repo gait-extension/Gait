@@ -85,6 +85,7 @@ const useMachineStore = create<MachineStore>((_set, get) => {
         canStepBack: false,
         machine: {
             psw: 0,
+            initialPsw: 0,
             rawCode: '',
             moduleText: '',
             conditionCode: 0,
@@ -104,6 +105,10 @@ const useMachineStore = create<MachineStore>((_set, get) => {
             DClist: [],
             LogoUri: '',
             hiStart: 0,
+            hiEnd: 0,
+            wasInRange: true,
+            lastHighlightedLine: -1,
+            executedLines: [],
             equates: {},
             loadCount: 0,
         },
