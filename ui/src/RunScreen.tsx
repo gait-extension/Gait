@@ -461,6 +461,80 @@ function TrashIcon() {
     );
 }
 
+function SearchIcon() {
+    return (
+        <svg width="11" height="11" viewBox="0 0 16 16" fill="none">
+            <circle cx="6.8" cy="6.8" r="4.8" stroke="currentColor" strokeWidth="1.4"/>
+            <line x1="10.3" y1="10.3" x2="14.5" y2="14.5" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round"/>
+        </svg>
+    );
+}
+
+function ChevronUpIcon() {
+    return (
+        <svg width="10" height="10" viewBox="0 0 16 16" fill="none">
+            <path d="M3 10.5 L8 5.5 L13 10.5" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"/>
+        </svg>
+    );
+}
+
+function ChevronDownIcon() {
+    return (
+        <svg width="10" height="10" viewBox="0 0 16 16" fill="none">
+            <path d="M3 5.5 L8 10.5 L13 5.5" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"/>
+        </svg>
+    );
+}
+
+function CloseIcon() {
+    return (
+        <svg width="10" height="10" viewBox="0 0 16 16" fill="none">
+            <line x1="2.5" y1="2.5" x2="13.5" y2="13.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round"/>
+            <line x1="13.5" y1="2.5" x2="2.5" y2="13.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round"/>
+        </svg>
+    );
+}
+
+// Small header/toolbar icon button used by the code-panel search UI - deliberately plainer than
+// ToolbarButton (no label, tighter padding) since it lives inside a thin bar, not the main toolbar.
+function CodeIconButton(props: { icon: ReactNode, onClick: () => void, disabled?: boolean, active?: boolean, title?: string }) {
+    return (
+        <button
+            onClick={props.onClick}
+            disabled={props.disabled}
+            title={props.title}
+            style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                background: props.active ? '#37373D' : 'transparent',
+                color: props.disabled ? '#454545' : TEXT,
+                border: 'none',
+                borderRadius: 4,
+                padding: 4,
+                cursor: props.disabled ? 'default' : 'pointer',
+                flexShrink: 0,
+            }}
+        >
+            {props.icon}
+        </button>
+    );
+}
+
+// Loose "characters of the query appear in order" match, case-insensitive - the same style of
+// fuzzy matching VS Code's own Quick Open uses, rather than requiring an exact substring. Letters
+// don't need to be contiguous, so "mvc dsb" matches "MVC   DSB_WTOTEXT,=C'Hello World!'".
+function fuzzyMatches(query: string, text: string): boolean {
+    if (!query) return false;
+    const q = query.toLowerCase();
+    const t = text.toLowerCase();
+    let qi = 0;
+    for (let ti = 0; ti < t.length && qi < q.length; ti++) {
+        if (t[ti] === q[qi]) qi++;
+    }
+    return qi === q.length;
+}
+
 function CodePanel() {
     const { machine, switchCsect } = useMachineStore();
     const { accentColor, accentTextColor } = useThemeStore();
@@ -476,6 +550,25 @@ function CodePanel() {
         setTab('CODE');
     }, [machine.loadCount]);
 
+    const [searchOpen, setSearchOpen] = useState(false);
+    const [searchQuery, setSearchQuery] = useState('');
+    const [activeMatchIndex, setActiveMatchIndex] = useState(0);
+    const searchInputRef = useRef<HTMLInputElement>(null);
+
+    // A fresh load's search results are for a file that may no longer even exist in the same
+    // form - closing the bar (rather than just leaving a stale query/match count showing) avoids
+    // implying those results still apply.
+    useEffect(() => {
+        setSearchOpen(false);
+        setSearchQuery('');
+    }, [machine.loadCount]);
+
+    // Focuses the input the moment the bar opens, so typing can start immediately without an
+    // extra click.
+    useEffect(() => {
+        if (searchOpen) searchInputRef.current?.focus();
+    }, [searchOpen]);
+
     // Tracks how much of `machine.wto` has actually been seen. While the WTO tab is open this
     // stays synced to the live length (so nothing there ever counts as "new"); once the user
     // switches away, it freezes, so any WTO output appended afterwards lights up the dot.
@@ -489,6 +582,32 @@ function CodePanel() {
     // it still pads out the row's content width - which was forcing a horizontal scrollbar with
     // nothing visible to justify it.
     const moduleLines = machine.moduleText ? machine.moduleText.split('\n').map(line => line.trimEnd()) : [];
+
+    // Absolute line indices fuzzy-matching the current search query, in file order - navigated
+    // with the up/down buttons rather than ranked by match quality, since this is "find in file"
+    // (where you want every hit, in order) rather than a filtered picker.
+    const matchLines = searchQuery ? moduleLines.reduce<number[]>((acc, line, i) => {
+        if (fuzzyMatches(searchQuery, line)) acc.push(i);
+        return acc;
+    }, []) : [];
+    // Wraps in both directions so Next past the last match goes back to the first, and vice
+    // versa, regardless of how far goToNextMatch/goToPrevMatch have pushed the raw index.
+    const normalizedMatchIndex = matchLines.length > 0
+        ? ((activeMatchIndex % matchLines.length) + matchLines.length) % matchLines.length
+        : 0;
+    const activeMatchLine = matchLines.length > 0 ? matchLines[normalizedMatchIndex] : null;
+    const matchLineSet = new Set(matchLines);
+
+    // A new query starts back at the first match rather than preserving whatever index the
+    // previous (differently-sized) match list happened to leave behind.
+    useEffect(() => {
+        setActiveMatchIndex(0);
+    }, [searchQuery]);
+
+    const searchMatchRowRef = useRef<HTMLDivElement>(null);
+    useEffect(() => {
+        searchMatchRowRef.current?.scrollIntoView({ block: 'center', inline: 'nearest' });
+    }, [activeMatchLine]);
 
     // If any line in the file reaches column 72 or 80 (the continuation/punch-card dividers -
     // see CODE_DIVIDER_COLUMNS), every row pads out to show that divider too, not just whichever
@@ -536,26 +655,56 @@ function CodePanel() {
         highlightedRowRef.current?.scrollIntoView({ block: 'center', inline: 'nearest' });
     }, [currentAbsLineIdx, machine.loadCount]);
 
+    const goToNextMatch = () => setActiveMatchIndex(i => i + 1);
+    const goToPrevMatch = () => setActiveMatchIndex(i => i - 1);
+
     return (
         <PanelFrame>
             <PanelHeader>
                 <TabButton label="Code" active={tab === 'CODE'} onClick={() => setTab('CODE')}/>
                 <TabButton label="WTO" active={tab === 'WTO'} onClick={() => setTab('WTO')} dot={hasNewWto}/>
-                {machine.csects.length > 0 && (
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginLeft: 'auto' }}>
-                        <span style={{ color: DIM, fontSize: 11, fontFamily: UI_FONT, textTransform: 'uppercase' }}>CSECT:</span>
-                        <select
-                            value={machine.activeCsectIndex}
-                            onChange={(evt) => switchCsect(Number(evt.target.value))}
-                            style={{ background: PANEL_BG, color: 'white', border: BORDER, fontSize: 11, fontFamily: MONO }}
-                        >
-                            {machine.csects.map((csect, i) => (
-                                <option key={i} value={i}>{csect.name || `CSECT ${i + 1}`}</option>
-                            ))}
-                        </select>
-                    </div>
-                )}
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginLeft: 'auto' }}>
+                    {machine.csects.length > 0 && (
+                        <>
+                            <span style={{ color: DIM, fontSize: 11, fontFamily: UI_FONT, textTransform: 'uppercase' }}>CSECT:</span>
+                            <select
+                                value={machine.activeCsectIndex}
+                                onChange={(evt) => switchCsect(Number(evt.target.value))}
+                                style={{ background: PANEL_BG, color: 'white', border: BORDER, fontSize: 11, fontFamily: MONO }}
+                            >
+                                {machine.csects.map((csect, i) => (
+                                    <option key={i} value={i}>{csect.name || `CSECT ${i + 1}`}</option>
+                                ))}
+                            </select>
+                        </>
+                    )}
+                    {tab === 'CODE' && (
+                        <CodeIconButton icon={<SearchIcon/>} onClick={() => setSearchOpen(o => !o)} title="Search code" active={searchOpen}/>
+                    )}
+                </div>
             </PanelHeader>
+            {tab === 'CODE' && searchOpen && (
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '4px 8px', background: PANEL_BG, borderBottom: BORDER, flexShrink: 0 }}>
+                    <input
+                        ref={searchInputRef}
+                        type="text"
+                        value={searchQuery}
+                        onChange={(evt) => setSearchQuery(evt.target.value)}
+                        onKeyDown={(evt) => {
+                            if (evt.key === 'Enter') { evt.preventDefault(); evt.shiftKey ? goToPrevMatch() : goToNextMatch(); }
+                            else if (evt.key === 'Escape') { setSearchOpen(false); }
+                        }}
+                        placeholder="Fuzzy search code..."
+                        style={{ flex: '1 1 auto', minWidth: 0, boxSizing: 'border-box', background: '#252526', color: TEXT, border: BORDER, borderRadius: 4, padding: '3px 6px', fontFamily: MONO, fontSize: 12 }}
+                    />
+                    <span style={{ color: DIM, fontSize: 11, fontFamily: UI_FONT, whiteSpace: 'nowrap' }}>
+                        {searchQuery ? `${matchLines.length > 0 ? normalizedMatchIndex + 1 : 0}/${matchLines.length}` : ''}
+                    </span>
+                    <CodeIconButton icon={<ChevronUpIcon/>} onClick={goToPrevMatch} disabled={matchLines.length === 0} title="Previous match"/>
+                    <CodeIconButton icon={<ChevronDownIcon/>} onClick={goToNextMatch} disabled={matchLines.length === 0} title="Next match"/>
+                    <CodeIconButton icon={<CloseIcon/>} onClick={() => setSearchOpen(false)} title="Close search"/>
+                </div>
+            )}
             <PanelBody>
                 {tab === 'CODE'
                     ? (moduleLines.length
@@ -578,6 +727,9 @@ function CodePanel() {
                                         rowRef={i === currentAbsLineIdx ? highlightedRowRef : undefined}
                                         hasBreakpoint={breakpoints.has(i)}
                                         onToggleBreakpoint={() => toggleBreakpoint(i)}
+                                        isMatch={searchOpen && matchLineSet.has(i)}
+                                        isActiveMatch={searchOpen && i === activeMatchLine}
+                                        matchRowRef={i === activeMatchLine ? searchMatchRowRef : undefined}
                                     />
                                 ))}
                             </div>
@@ -713,7 +865,7 @@ function padTokensForDividers(tokens: CodeToken[], minPadLength: number): CodeTo
 
 const CODE_DIVIDER_OFFSETS = CODE_DIVIDER_COLUMNS.map(col => col - 1);
 
-function CodeLineRow(props: { lineNum: number, text: string, active: boolean, highlighted: boolean, accentColor: string, minPadLength: number, rowRef?: RefObject<HTMLDivElement | null>, hasBreakpoint: boolean, onToggleBreakpoint: () => void }) {
+function CodeLineRow(props: { lineNum: number, text: string, active: boolean, highlighted: boolean, accentColor: string, minPadLength: number, rowRef?: RefObject<HTMLDivElement | null>, hasBreakpoint: boolean, onToggleBreakpoint: () => void, isMatch?: boolean, isActiveMatch?: boolean, matchRowRef?: RefObject<HTMLDivElement | null> }) {
     // The highlighted line's background IS the accent color, so its text needs to pick
     // whichever of black/white actually contrasts with that specific color - a bright preset
     // (yellow, white) would make plain white text illegible otherwise.
@@ -722,8 +874,22 @@ function CodeLineRow(props: { lineNum: number, text: string, active: boolean, hi
     // current line (whose background is the full accent color) - a dot in that same full
     // strength color would disappear into it, so it's always dimmed rather than full strength.
     const dotColor = darkenHex(props.accentColor, 0.4);
+    // The execution cursor's accent-color background always wins over a search-match tint - only
+    // fall back to the (stronger/weaker) match tint when this row isn't also the live cursor. Solid
+    // colors rather than a translucent overlay, so the grayed-out ("not active") text color below
+    // can be picked to contrast against a known, fixed background instead of a see-through one.
+    const rowBackground = props.highlighted
+        ? props.accentColor
+        : props.isActiveMatch
+            ? '#6B540F'
+            : props.isMatch
+                ? '#3D3113'
+                : 'transparent';
+    // Grayed-out ("not active") code normally uses a low-contrast DIM gray, which disappears
+    // against the gold match backgrounds above - brighten it whenever this row sits on one.
+    const dimTextColor = (!props.highlighted && (props.isMatch || props.isActiveMatch)) ? '#E8E8E8' : DIM;
     return (
-        <div ref={props.rowRef} style={{ display: 'flex', width: '100%', boxSizing: 'border-box', gap: 11, padding: '0 8px', background: props.highlighted ? props.accentColor : 'transparent' }}>
+        <div ref={props.rowRef ?? props.matchRowRef} style={{ display: 'flex', width: '100%', boxSizing: 'border-box', gap: 11, padding: '0 8px', background: rowBackground }}>
             <div
                 onClick={props.onToggleBreakpoint}
                 title={props.hasBreakpoint ? 'Remove breakpoint' : 'Set breakpoint'}
@@ -736,7 +902,7 @@ function CodeLineRow(props: { lineNum: number, text: string, active: boolean, hi
                     borderRadius: '50%',
                     background: props.hasBreakpoint ? dotColor : 'transparent',
                 }}/>
-                <div style={{ flex: 1, color: props.highlighted ? highlightedTextColor : DIM, fontFamily: MONO, fontSize: 12, lineHeight: '22px', textAlign: 'right' }}>
+                <div style={{ flex: 1, color: props.highlighted ? highlightedTextColor : dimTextColor, fontFamily: MONO, fontSize: 12, lineHeight: '22px', textAlign: 'right' }}>
                     {props.lineNum}
                 </div>
             </div>
@@ -745,7 +911,7 @@ function CodeLineRow(props: { lineNum: number, text: string, active: boolean, hi
                     <span
                         key={idx}
                         style={{
-                            color: props.highlighted ? highlightedTextColor : (props.active ? piece.color : DIM),
+                            color: props.highlighted ? highlightedTextColor : (props.active ? piece.color : dimTextColor),
                             borderLeft: piece.dividerBefore ? `1px solid ${CODE_DIVIDER_COLOR}` : undefined,
                         }}
                     >

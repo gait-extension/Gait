@@ -1,0 +1,239 @@
+================================================================================
+IBM SYSTEM/360 - INSTRUCTION SET, SVC, AND ASSEMBLER DIRECTIVE REFERENCE
+================================================================================
+
+Scope: the original System/360 architecture (IBM System/360 Principles of
+Operation, GA22-6821), not later S/370, ESA/390, or z/Architecture additions.
+"Base model" here means the Standard instruction set present on every S/360
+model, plus the two instruction sets IBM specified as separately orderable
+features (Decimal and Floating-Point) - both were common enough that most
+S/360 installations had them, and OS/360 assumes their presence.
+
+Excluded as later additions (NOT part of this list): dynamic address
+translation instructions (LRA, PTLB, RRB), STIDP, variable-length MVCL/CLCL,
+extended-precision floating point, and any RRE/RI/RXY-format instruction
+(those formats didn't exist until S/370 and later).
+
+IMPLEMENTED / NOT IMPLEMENTED below is against THIS interpreter (Forge),
+verified directly against src/execute.ts and src/CsectParser.ts/DsectParser.ts
+- not just what's parsed, but what actually DOES something when run. A few
+mnemonics are registered by the parser but have no case in execute.ts at all;
+those are marked with * and listed under Not Implemented, since running them
+silently does nothing (see also INSTRUCTIONS.md, which documents this same
+gap for the interpreter's own non-S/360 mnemonics). This project also
+implements several mnemonics that are NOT part of real S/360 at all (AGR,
+LHI, WTO, STORAGE_OBTAIN, and the *GR 64-bit forms, among others) - those are
+intentionally excluded from this file, since it's scoped to real S/360
+hardware instructions; see INSTRUCTIONS.md for the full registered list.
+
+Caveat on the SVC section specifically: SVC numbers are an OS/360 SUPERVISOR
+convention, not part of the hardware architecture, and the exact number-to-
+service mapping shifted across OS/360 releases (PCP, MFT, MVT) and later
+evolved further under MVS/z/OS. The numbers given are the commonly documented
+"nucleus" SVCs; treat this section as a starting reference to verify against
+the specific OS/360 release you're targeting, not a guaranteed-exact table.
+
+--------------------------------------------------------------------------------
+1. STANDARD INSTRUCTIONS - Fixed-Point Arithmetic
+--------------------------------------------------------------------------------
+IMPLEMENTED                     NOT IMPLEMENTED
+LR   Load (Register)            LCR  Load Complement (Register)
+L    Load                       LPR  Load Positive (Register) *
+LTR  Load and Test (Register)   LNR  Load Negative (Register) *
+LA   Load Address                LH   Load Halfword
+LM   Load Multiple               AH   Add Halfword
+A    Add                         AL   Add Logical
+AR   Add Register                ALR  Add Logical Register
+S    Subtract                    SH   Subtract Halfword
+SR   Subtract Register           SL   Subtract Logical
+SLR  Subtract Logical Register   MH   Multiply Halfword
+M    Multiply                    CH   Compare Halfword
+MR   Multiply Register           CL   Compare Logical
+D    Divide
+DR   Divide Register
+C    Compare
+CR   Compare Register
+CLR  Compare Logical Register
+
+--------------------------------------------------------------------------------
+2. STANDARD INSTRUCTIONS - Storage-to-Storage / Logical / Bit Manipulation
+--------------------------------------------------------------------------------
+IMPLEMENTED                     NOT IMPLEMENTED
+ST   Store                       STCM Store Characters under Mask
+STH  Store Halfword              IC   Insert Character
+STC  Store Character             ICM  Insert Characters under Mask
+STM  Store Multiple              MVI  Move Immediate
+MVC  Move Characters             MVN  Move Numerics
+CLC  Compare Logical Characters  MVZ  Move Zones
+OR   Or Register                 CLI  Compare Logical Immediate *
+XR   Exclusive Or Register       CLM  Compare Logical under Mask
+XC   Exclusive Or Characters     N    And
+                                 NR   And Register
+                                 NI   And Immediate
+                                 NC   And Characters
+                                 O    Or
+                                 OI   Or Immediate *
+                                 OC   Or Characters
+                                 X    Exclusive Or
+                                 XI   Exclusive Or Immediate
+                                 TM   Test under Mask *
+                                 TR   Translate
+                                 TRT  Translate and Test
+                                 TS   Test and Set
+                                 EX   Execute
+                                 CVD  Convert to Decimal
+                                 CVB  Convert to Binary
+
+--------------------------------------------------------------------------------
+3. STANDARD INSTRUCTIONS - Shift
+--------------------------------------------------------------------------------
+IMPLEMENTED                     NOT IMPLEMENTED
+SLA  Shift Left Single (Alg.)    SLDA Shift Left Double (Algebraic)
+SLL  Shift Left Single Logical   SLDL Shift Left Double Logical
+SRA  Shift Right Single (Alg.)   SRDA Shift Right Double (Algebraic)
+SRL  Shift Right Single Logical  SRDL Shift Right Double Logical
+
+--------------------------------------------------------------------------------
+4. STANDARD INSTRUCTIONS - Branching & Program Control
+--------------------------------------------------------------------------------
+IMPLEMENTED                     NOT IMPLEMENTED
+BC   Branch on Condition          BCT  Branch on Count
+BCR  Branch on Condition Reg.     BXH  Branch on Index High
+BAL  Branch and Link              BXLE Branch on Index Low or Equal
+BALR Branch and Link Register     SPM  Set Program Mask
+BCTR Branch on Count Register     SVC  Supervisor Call
+
+--------------------------------------------------------------------------------
+5. DECIMAL INSTRUCTIONS (Decimal Arithmetic feature - packed decimal)
+--------------------------------------------------------------------------------
+IMPLEMENTED                     NOT IMPLEMENTED
+ZAP  Zero and Add Packed         MVO  Move with Offset
+AP   Add Decimal                 ED   Edit
+SP   Subtract Decimal            EDMK Edit and Mark
+MP   Multiply Decimal
+DP   Divide Decimal
+CP   Compare Decimal
+PACK Pack
+UNPK Unpack
+
+--------------------------------------------------------------------------------
+6. FLOATING-POINT INSTRUCTIONS (short/long precision - HFP)
+--------------------------------------------------------------------------------
+IMPLEMENTED                     NOT IMPLEMENTED
+(none)                           LE / LD          Load (Short / Long)
+                                 LER / LDR        Load (Short / Long, Reg.)
+                                 LTER / LTDR      Load and Test
+                                 LCER             Load Complement (Short)
+                                 LCDR             Load Complement (Long) *
+                                 LPER             Load Positive (Short) *
+                                 LPDR             Load Positive (Long) *
+                                 LNER / LNDR      Load Negative
+                                 LRER / LRDR      Load Rounded
+                                 STE / STD        Store (Short / Long)
+                                 AE / AER         Add Normalized, Short
+                                 AD / ADR         Add Normalized, Long
+                                 AU / AUR         Add Unnormalized, Short
+                                 AW / AWR         Add Unnormalized, Long
+                                 SE / SER         Subtract Normalized, Short
+                                 SD / SDR         Subtract Normalized, Long
+                                 SU / SUR         Subtract Unnormalized, Short
+                                 SW / SWR         Subtract Unnormalized, Long
+                                 ME / MER         Multiply, Short
+                                 MD / MDR         Multiply, Long
+                                 DE / DER         Divide, Short
+                                 DD / DDR         Divide, Long
+                                 CE / CER         Compare, Short
+                                 CD / CDR         Compare, Long
+                                 HER / HDR        Halve, Short / Long
+
+--------------------------------------------------------------------------------
+7. INPUT/OUTPUT (CHANNEL) INSTRUCTIONS
+--------------------------------------------------------------------------------
+IMPLEMENTED                     NOT IMPLEMENTED
+(none)                           SIO  Start I/O
+                                 TIO  Test I/O
+                                 HIO  Halt I/O
+                                 TCH  Test Channel
+
+--------------------------------------------------------------------------------
+8. PRIVILEGED / SUPERVISOR-STATE-ONLY INSTRUCTIONS
+--------------------------------------------------------------------------------
+IMPLEMENTED                     NOT IMPLEMENTED
+(none)                           LPSW Load PSW
+                                 SSM  Set System Mask
+                                 SSK  Set Storage Key
+                                 ISK  Insert Storage Key
+                                 (SIO/TIO/HIO/TCH above are also privileged)
+
+--------------------------------------------------------------------------------
+9. SVC (SUPERVISOR CALL) NUMBERS - common OS/360 nucleus services
+   See the caveat at the top of this file - verify against your target release.
+   "Implemented" doesn't apply cleanly here - the interpreter has no SVC/
+   interrupt dispatch mechanism at all. It instead simulates a couple of the
+   macros these SVCs are normally invoked through directly, as their own named
+   pseudo-instructions (WTO for message output; STORAGE_OBTAIN/STORAGE RELEASE
+   for the GETMAIN/FREEMAIN behind SVC 10/11) - see the note above.
+--------------------------------------------------------------------------------
+SVC 0    EXCP        Execute Channel Program
+SVC 1    WAIT        Wait for event completion (WAIT macro)
+SVC 2    POST        Post event completion
+SVC 3    EXIT        Return control from a program
+SVC 4    GETMAIN     Obtain storage (early form; superseded by macro-generated SVC 10 in later releases)
+SVC 5    FREEMAIN    Release storage (early form; see SVC 11 note above)
+SVC 6    LINK        Pass control to another program, return expected
+SVC 7    XCTL        Pass control to another program, no return
+SVC 8    LOAD        Load a program into storage without giving it control
+SVC 9    DELETE      Release a LOAD'ed program's storage
+SVC 10   GETMAIN     Obtain storage (later/standard form)
+SVC 11   FREEMAIN    Release storage (later/standard form)
+SVC 13   ABEND       Abnormally terminate the requesting task
+SVC 14   OPEN        Open a data set
+SVC 15   CLOSE       Close a data set
+SVC 17   DEQ         Release a resource obtained via ENQ
+SVC 18   ENQ         Serialize access to a resource
+SVC 19   RESTORE     Restore a save area / register set
+SVC 20   SPIE        Specify Program Interruption Exit
+SVC 22   RDJFCB      Read Job File Control Block
+SVC 51   LABEL       Label-processing services
+SVC 99   DEQUEUE     (varies by release/subsystem)
+
+--------------------------------------------------------------------------------
+10. ASSEMBLER DIRECTIVES (BAL / Basic Assembler Language pseudo-ops)
+--------------------------------------------------------------------------------
+IMPLEMENTED                     NOT IMPLEMENTED
+CSECT   Begin/resume a CSECT     START   Begin assembly / set start address
+DSECT   Begin/resume a DSECT     COM     Begin/resume blank COMMON
+USING   Establish addressability END     End of assembly / entry point (dagger)
+DROP    End addressability       ORG     Reset the location counter
+DS      Define Storage           LTORG   Begin a literal pool
+EQU     Equate a symbol          ENTRY   Declare an external entry point
+AMODE   (recognized, inert)      EXTRN   Declare an external symbol
+RMODE   (recognized, inert)      DC      Define Constant
+STORAGE OBTAIN/RELEASE (double-  TITLE   Set the listing page title
+        dagger)                  EJECT   Force a new listing page
+                                 SPACE   Insert blank line(s) in listing
+                                 PRINT   Control listing options
+                                 ICTL    Set input record format columns
+                                 ISEQ    Set input sequence-checking columns
+                                 PUNCH   Punch a card image
+                                 REPRO   Reproduce an input record
+                                 COPY    Include another source member
+                                 CNOP    Conditional No-Op (alignment)
+                                 OPSYN   Define an operation code synonym
+                                 MACRO / MEND / MEXIT   Macro definition
+                                 MNOTE   Assembly-time diagnostic message
+                                 AIF / AGO               Conditional-assembly branch
+                                 GBLA/B/C / LCLA/B/C     Conditional-assembly variables
+                                 SETA / SETB / SETC      Conditional-assembly assignment
+
+  (dagger)        END is recognized only as a sentinel that stops scanning
+                  fields within a DSECT - it does NOT implement the real
+                  assembler's END semantics (declaring the module's entry
+                  point CSECT).
+  (double-dagger) STORAGE OBTAIN is simulated as a real GETMAIN (allocates
+                  memory, returns its address in R1); STORAGE RELEASE
+                  (FREEMAIN) is accepted but is a pure no-op.
+
+* Registered/parses successfully but has no case in execute.ts - running it
+  is silently a no-op (PSW just advances). See INSTRUCTIONS.md for the same
+  caveat applied to this project's own non-S/360 mnemonics.
