@@ -907,7 +907,7 @@ function FieldsPanel() {
                 </div>
                 {tab === 'FIELDS' && <ByteModeToggle mode={mode} onChange={setMode} modes={FIELDS_MODES}/>}
             </div>
-            <PanelBody>
+            <PanelBody noPadding={tab === 'FIELDS'}>
                 {tab === 'JSON'
                     ? <pre style={{ margin: 0, color: 'white', fontFamily: MONO, fontSize: 12, whiteSpace: 'pre-wrap' }}>{JSON.stringify(machine.dsectParsed, null, 2)}</pre>
                     : tab === 'EQUATES'
@@ -956,27 +956,29 @@ function FieldsTable(props: { mode: ByteMode }) {
     mem.memory = machine.memory.memory;
 
     return (
-        <table style={{ width: '100%', borderCollapse: 'collapse' }}>
-            <tbody>
-                {machine.dsectParsed.map((dsect, dsectIdx) => (
-                    <Fragment key={dsectIdx}>
-                        <tr>
-                            <td colSpan={5} style={{ color: accentTextColor, fontFamily: UI_FONT, fontSize: 11, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.05em', padding: '4px 8px' }}>
-                                {dsect[0]?.Name || `DSECT ${dsectIdx + 1}`}
-                            </td>
-                        </tr>
-                        <tr>
-                            <TableHeaderCell text="Field"/>
-                            <TableHeaderCell text="Type"/>
-                            <TableHeaderCell text="Bytelen"/>
-                            <TableHeaderCell text="Offset"/>
-                            <TableHeaderCell text="Value"/>
-                        </tr>
-                        {dsect.slice(1).map((field, i) => <FieldsRow key={i} base={dsect[0].offset} field={field} mem={mem} mode={props.mode}/>)}
-                    </Fragment>
-                ))}
-            </tbody>
-        </table>
+        <div style={{ padding: 8 }}>
+            <table style={{ width: '100%', borderCollapse: 'collapse' }}>
+                <tbody>
+                    {machine.dsectParsed.map((dsect, dsectIdx) => (
+                        <Fragment key={dsectIdx}>
+                            <tr>
+                                <td colSpan={5} style={{ position: 'sticky', top: 0, zIndex: 1, background: PANEL_BG, color: accentTextColor, fontFamily: UI_FONT, fontSize: 11, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.05em', padding: '4px 8px' }}>
+                                    {dsect[0]?.Name || `DSECT ${dsectIdx + 1}`}
+                                </td>
+                            </tr>
+                            <tr>
+                                <TableHeaderCell text="Field"/>
+                                <TableHeaderCell text="Type"/>
+                                <TableHeaderCell text="Bytelen"/>
+                                <TableHeaderCell text="Offset"/>
+                                <TableHeaderCell text="Value"/>
+                            </tr>
+                            {dsect.slice(1).map((field, i) => <FieldsRow key={i} base={dsect[0].offset} field={field} mem={mem} mode={props.mode}/>)}
+                        </Fragment>
+                    ))}
+                </tbody>
+            </table>
+        </div>
     );
 }
 
@@ -1480,8 +1482,14 @@ function PanelHeader(props: { children: ReactNode }) {
     );
 }
 
-function PanelBody(props: { children: ReactNode }) {
-    return <div style={{ flex: '1 1 auto', minHeight: 0, overflow: 'auto', padding: 8 }}>{props.children}</div>;
+// noPadding drops the padding from THIS element (the actual scrolling container) - needed by
+// FieldsTable's sticky DSECT headers, which stick relative to their nearest scrolling ancestor's
+// own padding box. With padding here, a `position: sticky; top: 0` child still leaves a persistent
+// gap above it (a well-known CSS quirk, not fixable by styling the sticky child itself), through
+// which scrolled-past content stays visible. The caller re-applies the same 8px via a plain,
+// non-scrolling inner wrapper instead, which sticky positioning correctly ignores.
+function PanelBody(props: { children: ReactNode, noPadding?: boolean }) {
+    return <div style={{ flex: '1 1 auto', minHeight: 0, overflow: 'auto', padding: props.noPadding ? 0 : 8 }}>{props.children}</div>;
 }
 
 function PanelFooter(props: { children: ReactNode }) {
