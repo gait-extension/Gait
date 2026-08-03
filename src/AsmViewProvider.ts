@@ -40,6 +40,14 @@ interface MachineSnapshot {
 // likely to actually hit while debugging by hand.
 const MAX_STEP_HISTORY = 1000;
 
+// Minimum wall-clock gap between webview updates while Run is executing continuously. Posting one
+// every single instruction floods VS Code's webview message queue once a loop runs fast enough -
+// the extension finishes long before the webview drains the backlog of by-then-stale intermediate
+// states, making the UI look like it's still running well after it isn't. This keeps that backlog
+// small regardless of how fast any given loop runs; runInterpreter's own logic still guarantees the
+// true final state is always what actually reaches the frontend, never a stale skipped one.
+const RUN_UI_UPDATE_INTERVAL_MS = 50;
+
 export default class AsmViewProvider implements vscode.WebviewViewProvider {
 
     public static readonly viewType = 'hlasmview';
@@ -560,8 +568,20 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
         let ranInstruction = true;
         this.running = true;
 
+        // Union of everything touched by every instruction since the last update actually SENT
+        // (not just the most recent one) - an instruction whose own update got throttled away
+        // would otherwise have its touches silently dropped once the next iteration's own
+        // pushHistory-driven clear (below) wipes touchedRegisters/memory.touched for step-back
+        // purposes, regardless of whether a UI update happened to fire this iteration.
+        const accumulatedTouchedRegisters = new Set<RegisterName>();
+        const accumulatedTouchedAddresses = new Set<number>();
+        let lastUiUpdateTime = 0;
+        // How much of machine.wto the frontend already has as of right now - since this.machineState
+        // was itself just deserialized from the frontend's own last-known state (see the
+        // 'run-interpreter' message handler), this starting point is already exactly correct.
+        let wtoSentLength = this.machineState.wto.length;
+
         while (this.running && ranInstruction) {
-            let wtoLen = this.machineState.wto.length;
             // Must run before the clears below - see pushHistory's own comment.
             this.pushHistory();
             this.touchedRegisters.clear();
@@ -569,7 +589,23 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
 
             try {
                 ranInstruction = execute(this.machineState);
-                this.updateUI();
+
+                for (const reg of this.touchedRegisters) accumulatedTouchedRegisters.add(reg);
+                for (const addr of this.machineState.memory.touched) accumulatedTouchedAddresses.add(addr);
+
+                // See RUN_UI_UPDATE_INTERVAL_MS - throttled to wall-clock time so a fast loop
+                // doesn't flood the webview's message queue, but the run's last instruction
+                // (ranInstruction false) always flushes, so the frontend never permanently lags
+                // behind the true final state.
+                const now = Date.now();
+                if (!ranInstruction || now - lastUiUpdateTime >= RUN_UI_UPDATE_INTERVAL_MS) {
+                    const wtoDelta = this.machineState.wto.slice(wtoSentLength);
+                    wtoSentLength = this.machineState.wto.length;
+                    this.updateUI(accumulatedTouchedRegisters, accumulatedTouchedAddresses, wtoDelta);
+                    accumulatedTouchedRegisters.clear();
+                    accumulatedTouchedAddresses.clear();
+                    lastUiUpdateTime = now;
+                }
                 // yield to any processes waiting to execute
                 // awaiting a promise puts us at the back of the event loop until the promise resolves
                 // setImmediate schedules a callback (the resolve of the promise) to run after all waiting IO callbacks have been processed
@@ -578,10 +614,6 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
             } catch (e) {
                 this.displayError(e as Error);
                 ranInstruction = false;
-            }
-
-            if (this.machineState.wto.length !== wtoLen) {
-                this._view?.webview.postMessage({type: 'vm-new-wto', wto: this.machineState.wto});
             }
 
             // Checked here - synchronously, right in this same loop - rather than waiting on a
@@ -631,19 +663,36 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
         this.updateUI();
     }
 
-    public updateUI() {
+    // touchedRegisters/touchedAddresses default to whatever the single most recent instruction
+    // touched (this.touchedRegisters/machine.memory.touched) - the normal case for every caller
+    // except runInterpreter's own throttled loop, which passes the UNION of everything touched
+    // across all the instructions a skipped update would otherwise have dropped, so a register or
+    // memory cell changed only during a skipped instruction still shows up highlighted once the
+    // next update actually sends.
+    //
+    // wtoDelta, if provided, means: don't include the full (potentially very large, ever-growing)
+    // wto text in this update at all - send just this new slice instead, appended by the frontend
+    // onto what it already has (see MachineStore's updateFromExtension). Only runInterpreter's own
+    // throttled loop passes this - re-serializing/re-transmitting the ENTIRE accumulated wto text
+    // on every tick would make each tick more expensive than the last as a long loop's output
+    // grows, eventually slow enough to itself delay how promptly the extension host can process an
+    // incoming Stop click. Every other caller keeps sending the plain, self-contained full value -
+    // Step Back in particular can roll wto BACKWARD, which an always-append delta can't represent.
+    public updateUI(touchedRegisters?: Iterable<RegisterName>, touchedAddresses?: Iterable<number>, wtoDelta?: string) {
         //update react frontend
         this.loaded = true;
-        let state = serializeMachine(this.machineState);
+        const stateForWire = wtoDelta === undefined ? this.machineState : { ...this.machineState, wto: '' };
+        let state = serializeMachine(stateForWire);
         this._view?.webview.postMessage({
             type: 'vm-run-update',
             machineState: state,
             // What the most recently executed instruction actually WROTE to, regardless of
             // whether the value ended up different - lets the webview highlight e.g. `LA R4,10`
             // reloading a register that already held 10.
-            touchedRegisters: Array.from(this.touchedRegisters),
-            touchedAddresses: Array.from(this.machineState.memory.touched),
+            touchedRegisters: Array.from(touchedRegisters ?? this.touchedRegisters),
+            touchedAddresses: Array.from(touchedAddresses ?? this.machineState.memory.touched),
             canStepBack: this.stepHistory.length > 0,
+            wtoDelta,
         });
     }
 

@@ -37,7 +37,7 @@ export interface MachineStore {
     // Whether the extension has at least one instruction of history to undo - see
     // AsmViewProvider's stepHistory. Drives whether the Step Back button is enabled.
     canStepBack: boolean;
-    updateFromExtension: (machine: IMachineState, touchedRegisters: RegisterName[], touchedAddresses: number[], canStepBack: boolean) => void;
+    updateFromExtension: (machine: IMachineState, touchedRegisters: RegisterName[], touchedAddresses: number[], canStepBack: boolean, wtoDelta?: string) => void;
     stopFromExtension: (machine: IMachineState) => void;
     updateRegister: (reg: number, value: number) => void;
     stopInterpreter: () => void;
@@ -45,7 +45,6 @@ export interface MachineStore {
     runInterpreterSBS: () => void;
     runInterpreterSBSBack: () => void;
     switchCsect: (index: number) => void;
-    newWto: (input: string) => void;
     setMem: (page: number, idx: number, value: string) => void;
     setFieldValue: (address: number, dstype: string, bytelength: number, raw: string) => void;
     clearFunc: () => void;
@@ -129,7 +128,7 @@ const useMachineStore = create<MachineStore>((_set, get) => {
             state.machine.registers[register] = BigInt.asUintN(32, BigInt(value));
         }),
 
-        updateFromExtension: setter((state, newMachine, touchedRegisters, touchedAddresses, canStepBack) => {
+        updateFromExtension: setter((state, newMachine, touchedRegisters, touchedAddresses, canStepBack, wtoDelta) => {
             // The extension is authoritative here (see AsmViewProvider.trackRegisterWrites /
             // Memory.touched) - it already resets these to empty on a fresh load or Clear, so
             // there's no need to re-derive anything from comparing old vs. new state here.
@@ -138,6 +137,13 @@ const useMachineStore = create<MachineStore>((_set, get) => {
             state.changeSource = 'run';
             state.canStepBack = canStepBack;
             state.loaded = true;
+            // wtoDelta means the extension sent newMachine.wto empty on purpose (see
+            // AsmViewProvider.updateUI) - append the new text onto what's already here instead of
+            // replacing it, rather than re-transmitting the whole, potentially very large,
+            // ever-growing wto text on every single update during a fast Run.
+            if (wtoDelta !== undefined) {
+                newMachine.wto = state.machine.wto + wtoDelta;
+            }
             state.machine = newMachine;
         }),
 
@@ -187,10 +193,6 @@ const useMachineStore = create<MachineStore>((_set, get) => {
             VsCodeApi.postMessage({
                 type: 'stop-interpreter',
             });
-        }),
-
-        newWto: setter((state, wto) => {
-            state.machine.wto = wto;
         }),
 
         setLogoUri: setter((state, uri) => {

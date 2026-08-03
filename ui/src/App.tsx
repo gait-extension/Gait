@@ -16,7 +16,7 @@ function fluid(minPx: number, maxPx: number) {
 }
 
 export function App() {
-    const { loaded, updateFromExtension, stopFromExtension, newWto, setLogoUri } = useMachineStore();
+    const { loaded, updateFromExtension, stopFromExtension, setLogoUri } = useMachineStore();
 
     once(() => {
         window.addEventListener('message', event => {
@@ -25,12 +25,7 @@ export function App() {
             switch (message.type) {
                 case 'vm-run-update':
                     {
-                        updateFromExtension(deserializeMachine(message.machineState), message.touchedRegisters ?? [], message.touchedAddresses ?? [], message.canStepBack ?? false);
-                        break;
-                    }
-                case 'vm-new-wto':
-                    {
-                        newWto(message.wto);
+                        updateFromExtension(deserializeMachine(message.machineState), message.touchedRegisters ?? [], message.touchedAddresses ?? [], message.canStepBack ?? false, message.wtoDelta);
                         break;
                     }
                 case 'vm-termination':
