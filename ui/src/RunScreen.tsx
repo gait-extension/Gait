@@ -490,6 +490,14 @@ function CodePanel() {
     // nothing visible to justify it.
     const moduleLines = machine.moduleText ? machine.moduleText.split('\n').map(line => line.trimEnd()) : [];
 
+    // If any line in the file reaches column 72 or 80 (the continuation/punch-card dividers -
+    // see CODE_DIVIDER_COLUMNS), every row pads out to show that divider too, not just whichever
+    // lines happen to be long enough to reach it on their own - otherwise the same column shows a
+    // divider on some rows and not others, reading as misaligned rather than "this row just
+    // doesn't reach that far".
+    const maxLineLength = moduleLines.reduce((max, line) => Math.max(max, line.length), 0);
+    const minPadLength = Math.max(...CODE_DIVIDER_COLUMNS.filter(col => CODE_GUARANTEED_DIVIDER_COLUMNS.includes(col) || maxLineLength >= col));
+
     // Every loaded CSECT's own active/displayed range, in absolute (whole-module) line numbers -
     // shown in color; everything else (other CSECTs, DSECTs, comments outside any CSECT, or parts
     // of a CSECT excluded by the editor selection) is grayed out, UNLESS execution has actually
@@ -566,6 +574,7 @@ function CodePanel() {
                                         active={isActiveLine(i)}
                                         highlighted={i === currentAbsLineIdx}
                                         accentColor={accentColor}
+                                        minPadLength={minPadLength}
                                         rowRef={i === currentAbsLineIdx ? highlightedRowRef : undefined}
                                         hasBreakpoint={breakpoints.has(i)}
                                         onToggleBreakpoint={() => toggleBreakpoint(i)}
@@ -692,19 +701,19 @@ function splitTokensAtColumns(tokens: CodeToken[], boundaries: number[]): Divide
     return pieces;
 }
 
-// Ensures every row reaches at least this many characters (padded with spaces) so the guaranteed
-// dividers always have something to attach to, even on short lines.
-const CODE_MIN_PAD_LENGTH = Math.max(...CODE_GUARANTEED_DIVIDER_COLUMNS);
-
-function padTokensForDividers(tokens: CodeToken[]): CodeToken[] {
+// Ensures every row reaches at least minPadLength characters (padded with spaces) so every
+// divider that should be guaranteed for THIS render actually has something to attach to, even on
+// a short line - see CodePanel's own minPadLength (10/14 are always guaranteed; 72/80 join in only
+// when some line in the file actually reaches that far).
+function padTokensForDividers(tokens: CodeToken[], minPadLength: number): CodeToken[] {
     const totalLength = tokens.reduce((sum, t) => sum + t.text.length, 0);
-    if (totalLength >= CODE_MIN_PAD_LENGTH) return tokens;
-    return [...tokens, { text: ' '.repeat(CODE_MIN_PAD_LENGTH - totalLength), color: SYNTAX_DEFAULT_COLOR }];
+    if (totalLength >= minPadLength) return tokens;
+    return [...tokens, { text: ' '.repeat(minPadLength - totalLength), color: SYNTAX_DEFAULT_COLOR }];
 }
 
 const CODE_DIVIDER_OFFSETS = CODE_DIVIDER_COLUMNS.map(col => col - 1);
 
-function CodeLineRow(props: { lineNum: number, text: string, active: boolean, highlighted: boolean, accentColor: string, rowRef?: RefObject<HTMLDivElement | null>, hasBreakpoint: boolean, onToggleBreakpoint: () => void }) {
+function CodeLineRow(props: { lineNum: number, text: string, active: boolean, highlighted: boolean, accentColor: string, minPadLength: number, rowRef?: RefObject<HTMLDivElement | null>, hasBreakpoint: boolean, onToggleBreakpoint: () => void }) {
     // The highlighted line's background IS the accent color, so its text needs to pick
     // whichever of black/white actually contrasts with that specific color - a bright preset
     // (yellow, white) would make plain white text illegible otherwise.
@@ -732,7 +741,7 @@ function CodeLineRow(props: { lineNum: number, text: string, active: boolean, hi
                 </div>
             </div>
             <div style={{ fontFamily: MONO, fontSize: 12, lineHeight: '22px', whiteSpace: 'pre' }}>
-                {splitTokensAtColumns(padTokensForDividers(tokenizeCodeLine(props.text)), CODE_DIVIDER_OFFSETS).map((piece, idx) => (
+                {splitTokensAtColumns(padTokensForDividers(tokenizeCodeLine(props.text), props.minPadLength), CODE_DIVIDER_OFFSETS).map((piece, idx) => (
                     <span
                         key={idx}
                         style={{
