@@ -1,4 +1,4 @@
-import { ChangeEvent, Fragment, PointerEvent as ReactPointerEvent, ReactNode, RefObject, useEffect, useRef, useState } from 'react';
+import { ChangeEvent, Fragment, PointerEvent as ReactPointerEvent, ReactNode, RefObject, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import useMachineStore from './MachineStore';
 import useBreakpointStore from './BreakpointStore';
 import useThemeStore, { getContrastColor, darkenHex } from './ThemeStore';
@@ -7,14 +7,10 @@ import { DSinterface } from '../../src/ParserInterfaces';
 import Memory from '../../src/Memory';
 import { asciiToEbcdic, ebcdicToAscii } from '../../src/Ebcdic';
 import { packDecimal, unpackDecimal } from '../../src/Packed';
+import FeedbackButton from './FeedbackForm';
+import { PANEL_BG, BORDER, DIM, TEXT, MONO, UI_FONT } from './uiConstants';
 
-const PANEL_BG = '#1E1E1E';
 const TABLE_HEADER_BG = '#252526';
-const BORDER = '1px solid #333333';
-const DIM = '#606060';
-const TEXT = '#CCCCCC';
-const MONO = "'Roboto Mono', Consolas, monospace";
-const UI_FONT = "'Inter', sans-serif";
 
 // Code panel syntax highlighting colors, one per token category (see tokenizeCodeLine below).
 const SYNTAX_DEFAULT_COLOR = 'white';
@@ -260,6 +256,7 @@ function Toolbar(props: { onOpenTutorial: () => void }) {
                 <ToolbarButton label="Step" icon={<StepIcon/>} onClick={runInterpreterSBS} disabled={running}/>
                 <ToolbarButton label="Clear" icon={<TrashIcon/>} onClick={clearFunc} color="#CC3E44"/>
                 <ToolbarButton label="" icon={<QuestionMarkIcon/>} onClick={props.onOpenTutorial} title="Show tutorial"/>
+                <span data-tour="feedback"><FeedbackButton/></span>
             </div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                 <span data-tour="psw" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
@@ -1516,9 +1513,10 @@ function EmptyState(props: { text: string }) {
 interface TourStep { target?: string, title: string, body: string }
 
 const TOUR_STEPS: TourStep[] = [
-    { target: 'controls', title: 'Run Controls', body: 'Run executes the loaded program continuously; clicking it again stops it mid-run. Step executes a single instruction at a time, and Step Back undoes the last instruction (from either Step or Run), restoring registers, memory, and the PSW to how they were right before it ran. Clear resets the registers, memory, and loaded code back to empty.' },
+    { target: 'controls', title: 'Run Controls', body: 'Run executes the loaded program continuously, turning into a red Stop button while running - click it again to pause mid-run. Step executes a single instruction at a time, and Step Back undoes the last instruction (from either Step or Run), restoring registers, memory, and the PSW to how they were right before it ran. Clear resets the registers, memory, and loaded code back to empty.' },
+    { target: 'feedback', title: 'Feedback', body: 'Found a bug, or have an idea for a feature? Click here to fill in a title and description (screenshots can be pasted or dragged in) - it opens your email client with everything pre-filled and ready to send.' },
     { target: 'psw', title: 'Program Status Word', body: 'The index of the next instruction that will execute within the loaded code. Watch it advance as you Step or Run.' },
-    { target: 'code', title: 'Code / WTO', body: 'The Code tab shows the loaded assembly, auto-scrolling to and highlighting the instruction the PSW points at. Click on or to the left of a line number to set a breakpoint (shown as a colored dot) - Run will stop right before executing that line. Switch to the WTO tab to see program output - a small dot appears on the tab when there’s new output you haven’t looked at yet.' },
+    { target: 'code', title: 'Code / WTO', body: 'The Code tab always shows the entire module - whatever you highlighted before loading (or the whole file, if nothing was selected) appears in color, everything else grayed out. A branch can still run code outside that highlighted area (e.g. a subroutine elsewhere in the same CSECT, or even another CSECT) - any line actually executed lights up and stays colored too, wherever it is. It auto-scrolls to and highlights the instruction currently queued to run. If the module has more than one CSECT, a dropdown appears here to switch which one is shown - switching (by hand, or automatically when the program itself branches into another CSECT) re-establishes that CSECT’s own addressing without touching registers or memory. Click on or to the left of a line number to set a breakpoint (shown as a colored dot) - Run will stop right before executing that line. Switch to the WTO tab to see program output - a small dot appears on the tab when there’s new output you haven’t looked at yet.' },
     { target: 'registers', title: 'Registers', body: 'The current value of every general-purpose register. Click a value to edit it directly, and use the HEX / DEC / BIN / CHR buttons to change how values are displayed. A register lights up in the accent color right after an instruction writes to it - even if the value didn’t actually change - until the next instruction runs.' },
     { target: 'fields', title: 'Fields', body: 'Every field from each loaded DSECT, grouped by DSECT name, with its type, byte length, offset, and current value - values are editable here too, and a field highlights the same way Registers/Memory do right after it’s written. Switch to the Equates tab to see the symbol table built from EQU lines (this is what lets a register operand be written as a name or plain number instead of R0-R15), or JSON for the raw parsed structure.' },
     { target: 'memory', title: 'Memory', body: 'The raw bytes backing the selected DSECT. Use the dropdown to switch which DSECT you’re viewing, edit any byte directly, and use the HEX / DEC / BIN / CHR buttons to change the display mode (character data is stored as EBCDIC and only converted to plain text for CHR display). Thicker dividers, with a small gap after each fullword, mark halfword and fullword boundaries - and like Registers/Fields, a byte highlights right after it’s written, whether or not its value actually changed.' },
@@ -1526,25 +1524,17 @@ const TOUR_STEPS: TourStep[] = [
     { target: 'theme', title: 'Accent Color', body: 'Click the paintbrush to pick a different accent color for the UI - choose one of the presets, or use the color wheel for something custom.' },
 ];
 
-const TOUR_CALLOUT_WIDTH = 280;
-
-function calloutPosition(rect: DOMRect | null): { left: number, top: number } {
-    if (!rect) {
-        return {
-            left: Math.max(8, (window.innerWidth - TOUR_CALLOUT_WIDTH) / 2),
-            top: Math.max(8, (window.innerHeight - 140) / 2),
-        };
-    }
-    const spaceBelow = window.innerHeight - rect.bottom;
-    const top = spaceBelow > 170 ? rect.bottom + 12 : Math.max(8, rect.top - 170);
-    const left = Math.min(Math.max(8, rect.left), window.innerWidth - TOUR_CALLOUT_WIDTH - 8);
-    return { left, top };
-}
+const TOUR_CALLOUT_WIDTH = 320;
+// Leaves an 8px margin on every edge - the callout (and, within it, the scrollable body text)
+// must never actually reach the viewport's boundary.
+const TOUR_VIEWPORT_MARGIN = 8;
 
 function TutorialOverlay(props: { stepIndex: number, onNext: () => void, onPrev: () => void, onClose: () => void }) {
     const { accentColor, accentTextColor } = useThemeStore();
     const [rect, setRect] = useState<DOMRect | null>(null);
     const step = TOUR_STEPS[props.stepIndex];
+    const calloutRef = useRef<HTMLDivElement>(null);
+    const [calloutPos, setCalloutPos] = useState<{ left: number, top: number }>({ left: TOUR_VIEWPORT_MARGIN, top: TOUR_VIEWPORT_MARGIN });
 
     // Re-measures on a short interval (not just on window resize) so the spotlight tracks the
     // target even when a divider drag reflows the layout - that doesn't fire a resize event since
@@ -1561,7 +1551,33 @@ function TutorialOverlay(props: { stepIndex: number, onNext: () => void, onPrev:
         return () => { window.removeEventListener('resize', measure); window.clearInterval(id); };
     }, [step.target]);
 
-    const pos = calloutPosition(rect);
+    // Positions the callout from its own ACTUAL measured size (a fixed height guess falls apart
+    // the moment a step's body text needs more room than assumed, pushing Skip/Back/Next off-
+    // screen with no way to reach them) - runs synchronously before paint so there's no visible
+    // jump from a wrong initial position. The body text itself also has its own max-height/scroll
+    // below as a backstop, so even a viewport too short for the whole callout still leaves the
+    // title and button row on screen.
+    useLayoutEffect(() => {
+        const el = calloutRef.current;
+        if (!el) return;
+        const { width, height } = el.getBoundingClientRect();
+        let top: number;
+        let left: number;
+        if (rect) {
+            const spaceBelow = window.innerHeight - rect.bottom;
+            top = spaceBelow >= height + 12 ? rect.bottom + 12 : Math.max(TOUR_VIEWPORT_MARGIN, rect.top - height - 12);
+            left = rect.left;
+        } else {
+            top = (window.innerHeight - height) / 2;
+            left = (window.innerWidth - width) / 2;
+        }
+        // Final clamp - guarantees the whole callout stays fully on screen regardless of the
+        // target's position or how tall this step's body text made it.
+        top = Math.min(Math.max(TOUR_VIEWPORT_MARGIN, top), Math.max(TOUR_VIEWPORT_MARGIN, window.innerHeight - height - TOUR_VIEWPORT_MARGIN));
+        left = Math.min(Math.max(TOUR_VIEWPORT_MARGIN, left), Math.max(TOUR_VIEWPORT_MARGIN, window.innerWidth - width - TOUR_VIEWPORT_MARGIN));
+        setCalloutPos({ left, top });
+    }, [rect, step, props.stepIndex]);
+
     const isLast = props.stepIndex === TOUR_STEPS.length - 1;
 
     return (
@@ -1586,11 +1602,15 @@ function TutorialOverlay(props: { stepIndex: number, onNext: () => void, onPrev:
                 <div style={{ position: 'fixed', inset: 0, background: 'rgba(0, 0, 0, 0.65)', zIndex: 1000 }}/>
             )}
 
-            <div style={{
+            <div ref={calloutRef} style={{
                 position: 'fixed',
-                left: pos.left,
-                top: pos.top,
+                left: calloutPos.left,
+                top: calloutPos.top,
                 width: TOUR_CALLOUT_WIDTH,
+                maxWidth: `calc(100vw - ${TOUR_VIEWPORT_MARGIN * 2}px)`,
+                maxHeight: `calc(100vh - ${TOUR_VIEWPORT_MARGIN * 2}px)`,
+                display: 'flex',
+                flexDirection: 'column',
                 zIndex: 1002,
                 background: PANEL_BG,
                 border: `1px solid ${accentColor}`,
@@ -1600,9 +1620,9 @@ function TutorialOverlay(props: { stepIndex: number, onNext: () => void, onPrev:
                 boxShadow: '0 8px 24px rgba(0, 0, 0, 0.5)',
                 fontFamily: UI_FONT,
             }}>
-                <div style={{ color: accentTextColor, fontSize: 13, fontWeight: 700, marginBottom: 6 }}>{step.title}</div>
-                <div style={{ color: TEXT, fontSize: 12, lineHeight: 1.5, marginBottom: 12 }}>{step.body}</div>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <div style={{ color: accentTextColor, fontSize: 13, fontWeight: 700, marginBottom: 6, flexShrink: 0 }}>{step.title}</div>
+                <div style={{ color: TEXT, fontSize: 12, lineHeight: 1.5, marginBottom: 12, overflowY: 'auto', flex: '1 1 auto', minHeight: 0 }}>{step.body}</div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexShrink: 0 }}>
                     <span style={{ color: DIM, fontSize: 11 }}>{props.stepIndex + 1} / {TOUR_STEPS.length}</span>
                     <div style={{ display: 'flex', gap: 6 }}>
                         <TourButton label="Skip" onClick={props.onClose}/>
