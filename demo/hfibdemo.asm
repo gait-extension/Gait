@@ -61,7 +61,6 @@ HFIBDEMO RMODE ANY
          ST    R13,4(,R1)        Backward chain                     
          ST    R1,8(,R13)        Forward chain                      
          LR    R13,R1    
-         USING DSA,R13           Have the USING to store DSB@
 * Get storage for DSB                       
          LA    R0,DSB_LEN
          STORAGE OBTAIN,LENGTH=(R0),LOC=24,COND=NO
@@ -70,7 +69,7 @@ HFIBDEMO RMODE ANY
          LR    R11,R1
 *
 *                         
-         USING DSB,R11           R13 will be used to map our DSB 
+         USING DSB,R11           R11 maps our DSB
 MAIN     DS    0H
 * Write Hello world                                                 
          MVC   DSB_WTOTEXT,=C'Hello World!'                            
@@ -79,7 +78,8 @@ MAIN     DS    0H
          WTO   TEXT=DSB_WTOPARM        
          DROP  R11               Drop DSB 
 
-* Do Fibonacci sequence                                             
+* Do Fibonacci sequence              
+        USING DSA,R13          
          LA    R4,10           Compute 10 Fibonacci numbers         
          ST    R4,DSA_TARGET                                        
          LA    R4,1            First Fibonacci number               
@@ -172,10 +172,10 @@ EXIT     DS    0H
 * ------------------------------------------------------------------- * 
 *        DYNAMIC WORKING STORAGE                                      * 
 * ------------------------------------------------------------------- * 
-DSA         DSECT 0D                                                    
-            DS    18F            18 fullwords for save area             
-*                                                                       
-DSA_WTOPARM DS    0H                                                    
+DSA         DSECT 0D
+            DS    2F             Backward-chain pointer
+*
+DSA_WTOPARM DS    0H
 DSA_WTOLEN  DS    H                                                     
 DSA_WTOTEXT DS    CL80                                                  
 DSA_NUMSTR  DS    CL12                                                  
@@ -194,7 +194,6 @@ DSA_DSB@    DS    F             Addr for DSB DSECT
 DSA_LEN     EQU   *-DSA                                                 
 *                      
 DSB         DSECT 0D
-            DS    18F
 DSB_WTOPARM DS    0H
 DSB_WTOLEN  DS    H
 DSB_WTOTEXT DS    CL80
