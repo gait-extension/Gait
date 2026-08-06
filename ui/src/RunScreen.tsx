@@ -643,7 +643,7 @@ function CodePanel() {
     const currentAbsLineIdx = machine.lastHighlightedLine;
 
     let nextInstr = machine.parsedCode[machine.psw];
-    if (nextInstr?.codeLine.operation === 'DS') {
+    if (nextInstr?.codeLine.operation === 'DS' || nextInstr?.codeLine.operation === 'DC') {
         nextInstr = machine.parsedCode[machine.psw + 1];
     }
 

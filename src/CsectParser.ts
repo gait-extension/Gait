@@ -115,7 +115,7 @@ export function csectParser(preCode: string[], codeSegment: string[], machineSta
             // has one - fall back to a lenient tokenizer (third token optional, label optional)
             // just to catch that case, same as the codeSegment loop below.
             let bareTokens = (thisLine.match(/^(\S+)?\s+(\S+)(?:\s+(\S+))?/) || []).slice(1);
-            if (bareTokens[1] === 'CSECT') {
+            if (bareTokens[1] === 'CSECT' || bareTokens[1] === 'START') {
                 csectsFound.push(bareTokens[0] || '');
             }
             continue;
@@ -177,7 +177,7 @@ export function csectParser(preCode: string[], codeSegment: string[], machineSta
             // has one - it would otherwise show a false "could not parse" error on every load,
             // since a CSECT's own header line is always the first line of its own codeSegment.
             const bareTokens = (thisLine.match(/^(\S+)?\s+(\S+)(?:\s+(\S+))?/) || []).slice(1);
-            if (bareTokens[1] === 'CSECT') {
+            if (bareTokens[1] === 'CSECT' || bareTokens[1] === 'START') {
                 csectsFound.push(bareTokens[0] || '');
                 continue;
             }
@@ -191,6 +191,13 @@ export function csectParser(preCode: string[], codeSegment: string[], machineSta
         }
         if(parsedGroups.instr === 'CSECT'){
             csectsFound.push(parsedGroups.op1);
+            continue;
+        } else if (parsedGroups.instr === 'START') {
+            // Begins a named CSECT with a starting-address operand this interpreter doesn't model
+            // relocation for - findCsectRegions already used the label to carve out this CSECT's
+            // boundary, so by the time this line is reached here there's nothing left to do but
+            // register the name for USING <name>,<reg> (same as a plain CSECT statement).
+            csectsFound.push(parsedGroups.label || '');
             continue;
         } else if (parsedGroups.instr === 'AMODE' || parsedGroups.instr === 'RMODE') {
             // Pure assembler directives, no runtime effect at all - harmless to skip. Every
@@ -606,7 +613,15 @@ function findUsing(usingList: UsingEntry[], dsectField: string, machine: IMachin
  */
 function loadDSECTOffset(dsectName: string, register: RegisterName, machine: IMachineState){
     if(dsectName === "*"){
-        return 1;
+        // `USING *,reg` self-addresses the CSECT's OWN storage (see AsmViewProvider's
+        // buildCsectSelfStorage) - a real table for it only exists if this CSECT actually
+        // declared its own labeled DS/DC fields, registered under the name '*' the same way a
+        // named DSECT's fields are registered under its own name. If it didn't, this USING was
+        // never meant to address any real storage (e.g. a bare `USING *,reg` written purely to
+        // demonstrate the directive) - fall through to the old "load the current line number"
+        // placeholder below instead of erroring on a lookup that was never going to succeed.
+        const hasSelfStorage = machine.dsectParsed.some(fields => fields[0]?.DStype === 'name field' && fields[0].Name === '*');
+        if (!hasSelfStorage) return 1;
     }
     let dsectEntry = undefined;
     let dsectEntryFound = 0;

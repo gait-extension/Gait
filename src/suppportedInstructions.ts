@@ -327,6 +327,11 @@ export const supportedInstructions: InstructionSpec[] = [
         format: findFormat("Dummy"),
     },
     {
+        mnemonic: "DC",
+        name: "Defined Constant",
+        format: findFormat("Dummy"),
+    },
+    {
         mnemonic: "AGR",
         name: "Add Register (64 Bit-Registers)",
         format: findFormat("RRE"),

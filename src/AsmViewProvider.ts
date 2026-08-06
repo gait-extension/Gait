@@ -4,9 +4,17 @@ import { dsect_parser } from './DsectParser';
 import Memory, { IMemoryBank } from './Memory';
 import { csectParser } from './CsectParser';
 import { execute, resetExecutionState } from './execute';
-import { DCinterface, Instruction } from "./ParserInterfaces";
+import { DCinterface, DSinterface, Instruction } from "./ParserInterfaces";
 import { off } from 'process';
 import { editorHighlight } from './execute';
+
+// A fresh, all-zero register file - derived from RegisterNames rather than a hand-written list of
+// 16 assignments, so it can't silently drift out of sync with it (a hand-written copy of this
+// previously existed inline in the reset-machine-state handler below and had quietly dropped R7,
+// so Reset never actually cleared it).
+function zeroRegisters(): { [R in RegisterName]: bigint } {
+    return Object.fromEntries(RegisterNames.map(reg => [reg, 0n])) as { [R in RegisterName]: bigint };
+}
 
 // Everything a single instruction can actually mutate - enough to fully restore the machine to
 // how it looked right before that instruction ran. Doesn't include parsedCode/dsectParsed/rawCode
@@ -173,24 +181,7 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
         this.breakpoints = new Set();
         this.discoveredCsects = [];
         this.machineState = {
-            registers: {
-                R0: 0n,
-                R1: 0n,
-                R2: 0n,
-                R3: 0n,
-                R4: 0n,
-                R5: 0n,
-                R6: 0n,
-                R7: 0n,
-                R8: 0n,
-                R9: 0n,
-                R10: 0n,
-                R11: 0n,
-                R12: 0n,
-                R13: 0n,
-                R14: 0n,
-                R15: 0n,
-            },
+            registers: zeroRegisters(),
             psw: 0,
             initialPsw: 0,
             initialCsectIndex: 0,
@@ -281,23 +272,7 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
                     }
                 case 'reset-machine-state':
                     {
-                        //Initilize registers to zero
-                        this.machineState.registers.R0 = 0n;
-                        this.machineState.registers.R1 = 0n;
-                        this.machineState.registers.R2 = 0n;
-                        this.machineState.registers.R3 = 0n;
-                        this.machineState.registers.R4 = 0n;
-                        this.machineState.registers.R5 = 0n;
-                        this.machineState.registers.R6 = 0n;
-                        this.machineState.registers.R8 = 0n;
-                        this.machineState.registers.R9 = 0n;
-                        this.machineState.registers.R10 = 0n;
-                        this.machineState.registers.R11 = 0n;
-                        this.machineState.registers.R12 = 0n;
-                        this.machineState.registers.R13 = 0n;
-                        this.machineState.registers.R14 = 0n;
-                        this.machineState.registers.R15 = 0n;
-
+                        this.machineState.registers = zeroRegisters();
 
                         this.machineState.psw = 0;  //Reset the psw.
                         this.machineState.initialPsw = 0;
@@ -414,6 +389,20 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
         // CSECT (see execute.ts's BR/BASR handling).
         const csectAddresses = new Map(this.discoveredCsects.map((c, i) => [c.name, csectAddressFor(i)]));
 
+        // Real HLASM allows a CSECT to define its own DS/DC storage directly in its own body
+        // (addressed via `USING *,reg` after establishing reg as a base register, e.g. `BALR
+        // 12,0` / `USING *,12`), rather than always routing storage through a separate DSECT.
+        // Built BEFORE csectParser runs (which needs `USING *,reg` in ANY of these CSECTs to
+        // already resolve to a real address) - see buildCsectSelfStorage's own comment for why
+        // this only affects CSECTs that actually declare their own labeled DS/DC fields.
+        for (const csect of this.discoveredCsects) {
+            const selfFields = buildCsectSelfStorage(csect.codeSegmentLines);
+            if (selfFields.length === 0) continue;
+            const totalBytes = selfFields.reduce((sum, field) => sum + field.bytelength, 0);
+            const nameField: DSinterface = { Name: '*', DStype: 'name field', bytelength: 0, multiplier: 0, offset: this.machineState.memory.allocateMemory(totalBytes), isDC: false };
+            this.machineState.dsectParsed.push([nameField, ...selfFields]);
+        }
+
         // Built in REVERSE file order so csect 0 (the default active one) is parsed LAST - its
         // own USING statements are then the ones left in effect on the shared register file once
         // this loop finishes, without needing a redundant re-parse (and duplicate error popups)
@@ -489,6 +478,11 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
             // branch back to instruction 0 instead of ending. Seeding it to just past the last
             // instruction lets that same BR land on the existing end-of-program check instead.
             this.machineState.registers.R14 = BigInt(built[0].parsedCode.length);
+            // A real OS/360 loader also hands a program a genuine register-save area, with R13
+            // already pointing at it, before the program's own entry linkage 18 fullwords (72
+            // bytes) matches the real, standard IBM save-area size.
+            this.machineState.registers.R13 = BigInt(this.machineState.memory.allocateMemory(72));
+            this.machineState.dsectParsed.push([{ Name: '*SAVEAREA*', DStype: 'name field', bytelength: 0, multiplier: 0, offset: Number(this.machineState.registers.R13), isDC: false }]);
         }
 
         // Reset AFTER csectParser, not before - USING lines in the pre-code can write a base
@@ -616,14 +610,6 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
                 ranInstruction = false;
             }
 
-            // Checked here - synchronously, right in this same loop - rather than waiting on a
-            // message back from the webview, since execute() can blow through many instructions
-            // faster than a round trip to the webview and back would ever catch up. psw now
-            // points at whatever's next, so this stops with the machine left exactly as-is,
-            // right before running the breakpointed line - same state as a single Step. Reuses
-            // the same 'vm-termination' message the natural-end/Stop paths send (the webview just
-            // needs `running` flipped back off and the current machine state), just skipping the
-            // psw reset those do, since here the whole point is to *not* lose the paused position.
             if (this.breakpoints.has(getCurrentLineIdx(this.machineState))) {
                 this.running = false;
                 this._view?.show?.(true);
@@ -893,12 +879,17 @@ function get_entire_module() {
 
 interface CsectRegion { name: string; startLine: number; endLine: number; }
 
-// Scans the whole module for CSECT boundaries: each CSECT runs from its own CSECT statement up
-// to (but excluding) whichever comes first - another CSECT, a DSECT, or EOF - mirroring the same
-// "closed by another DSECT, a CSECT, or EOF" rule interpret_dsect() already applies to DSECTs.
+// Scans the whole module for CSECT boundaries: each CSECT runs from its own CSECT/START statement
+// up to (but excluding) whichever comes first - another CSECT/START, a DSECT, or EOF - mirroring
+// the same "closed by another DSECT, a CSECT, or EOF" rule interpret_dsect() already applies to
+// DSECTs. START is real HLASM's other CSECT-opening statement (`name START addr`), so it's treated
+// identically to a named CSECT here.
 function findCsectRegions(lines: string[]): CsectRegion[] {
     const regions: CsectRegion[] = [];
     let current: CsectRegion | null = null;
+    // Tracks where the first CSECT/DSECT/START statement (if any) appears, so the fallback below
+    // can tell "no code before it" apart from "no such statement anywhere in the file".
+    let firstSectionLine = -1;
 
     for (let i = 0; i < lines.length; i++) {
         if (lines[i][0] === '*') continue;
@@ -908,19 +899,82 @@ function findCsectRegions(lines: string[]): CsectRegion[] {
         const tokens = (lines[i].match(/^(\S+)?\s+(\S+)(?:\s+(\S+))?/) || []).slice(1);
         const instr = tokens[1];
 
-        if (instr === 'CSECT' || instr === 'DSECT') {
+        if (instr === 'CSECT' || instr === 'DSECT' || instr === 'START') {
+            if (firstSectionLine === -1) firstSectionLine = i;
             if (current) {
                 current.endLine = i;
                 regions.push(current);
                 current = null;
             }
-            if (instr === 'CSECT') {
+            if (instr === 'CSECT' || instr === 'START') {
                 current = { name: tokens[0] || '', startLine: i, endLine: lines.length };
             }
         }
     }
     if (current) regions.push(current);
+
+    // Real HLASM allows the CSECT/START statement to be omitted entirely - any code appearing
+    // before the first CSECT/DSECT/START statement (including a file with none at all) belongs to
+    // an implicit, unnamed control section, exactly as a real assembler treats it. Only synthesize
+    // that section when there's actually something to run in it, though - otherwise a legitimate
+    // DSECT-first file (pure field definitions, no code) would get a spurious empty CSECT, and a
+    // header of pure listing directives (TITLE, SPACE, ...) before a real CSECT/START statement
+    // would get parsed as if it were code and throw "unsupported instruction" errors it never used
+    // to.
+    const leadingEnd = firstSectionLine === -1 ? lines.length : firstSectionLine;
+    if (hasImplicitCsectCode(lines.slice(0, leadingEnd))) {
+        regions.unshift({ name: '', startLine: 0, endLine: leadingEnd });
+    }
+
     return regions;
+}
+
+// Listing-control directives real HLASM allows before the first CSECT/DSECT/START statement -
+// they have no runtime effect, so a header consisting only of these (plus comments/blank lines)
+// shouldn't count as "code" needing an implicit CSECT synthesized around it.
+const LISTING_ONLY_DIRECTIVES = new Set(['TITLE', 'SPACE', 'EJECT', 'PRINT', 'ICTL', 'ISEQ', 'PUNCH', 'REPRO']);
+
+function hasImplicitCsectCode(lines: string[]): boolean {
+    return lines.some(line => {
+        if (!line.trim() || line[0] === '*') return false;
+        const tokens = (line.match(/^(\S+)?\s+(\S+)(?:\s+(\S+))?/) || []).slice(1);
+        const instr = tokens[1];
+        return !!instr && !LISTING_ONLY_DIRECTIVES.has(instr);
+    });
+}
+
+// Scans a CSECT's own body for its own labeled DS/DC storage statements (real HLASM allows a
+// CSECT to define storage directly in its own code, addressed via `USING *,reg` rather than a
+// separate DSECT) and lays them out exactly like dsect_parser already does for a real DSECT's
+// fields - a running byte offset, advanced by every DS/DC found (labeled or not, so an anonymous
+// alignment/filler statement still shifts everything after it), with only the LABELED ones kept
+// as addressable entries. Unlike interpret_dsect's own driver, an 'Unsupported' entry is kept
+// (not dropped) - a zero-length marker like `EXDATA DS 0C` still needs its own offset registered
+// even though its layout isn't otherwise modeled.
+function buildCsectSelfStorage(codeSegmentLines: string[]): DSinterface[] {
+    const fields: DSinterface[] = [];
+    let offsetCounter = 0;
+    for (const line of codeSegmentLines) {
+        if (line[0] === '*') continue;
+        const tokens = (line.match(/^(\S+)?\s+(\S+)(?:\s+(.+))?/) || []).slice(1);
+        if (tokens[1] !== 'DS' && tokens[1] !== 'DC') continue;
+        const field = dsect_parser(line, offsetCounter);
+        offsetCounter += field.bytelength;
+        // A zero-length DS (`DS 0H`, `DS 0F`, `DS 0C`, ...) is real HLASM's idiom for a plain
+        // location marker/alignment label - not a real reserved field - almost always meant as a
+        // branch target (e.g. `CONTINUE DS 0H`). It's harmless to the running offset either way
+        // (0 bytes), but registering it as an addressable self-storage field isn't what it's for,
+        // and would shadow it being resolved as a jump label instead once it's referenced that
+        // way. Checked on bytelength alone (not DStype) so it catches every zero-length DS the
+        // same way, regardless of which type-letter dsect_parser happened to detect (or didn't -
+        // `DS 0C` falls into its 'Unsupported' bucket, same intent as `DS 0H`/`DS 0F`). A DSECT's
+        // own zero-length fields are left alone - this only applies to a CSECT's own body, not
+        // dsect_parser's DSECT-scanning path.
+        if (field.Name && !(!field.isDC && field.bytelength === 0)) {
+            fields.push(field);
+        }
+    }
+    return fields;
 }
 
 // A CSECT's parsedCode is built from its FULL body (codeSegmentLines run start-to-end through
@@ -943,7 +997,19 @@ function toAbsoluteLines(parsedCode: Instruction[], csectStartLine: number): Ins
 // nothing in the CSECT falls within the display range at all (e.g. an all-comment selection).
 function findInitialPsw(parsedCode: Instruction[], displayStart: number): number {
     const idx = parsedCode.findIndex(instr => instr.codeLine.lineNum >= displayStart);
-    return idx === -1 ? 0 : idx;
+    if (idx === -1) return 0;
+
+    // DS/DC are pure storage-definition statements with no runtime effect - execute.ts's own
+    // handler for them just advances psw and immediately recurses into the next instruction, so
+    // a real Step would never actually stop "on" one. Starting there anyway would show that
+    // inert line as the current/highlighted instruction instead of what a Step will really run -
+    // skip forward past any leading run of them, same as the Code panel's own "Queued
+    // Instruction" footer already does for display.
+    let i = idx;
+    while (i < parsedCode.length && (parsedCode[i].codeLine.operation === 'DS' || parsedCode[i].codeLine.operation === 'DC')) {
+        i++;
+    }
+    return i < parsedCode.length ? i : idx;
 }
 
 // The current editor selection's line range, or null if there's no selection (or it's empty) -

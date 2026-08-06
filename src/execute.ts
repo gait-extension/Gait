@@ -693,7 +693,11 @@ export function execute(machine: IMachineState): boolean {
         const addr = matchingDsect ? matchingDsect[0].offset : machine.memory.allocateMemory(length);
         machine.registers.R1 = BigInt(addr);
 
-    } else if (instr === "DS") {
+    } else if (instr === "DS" || instr === "DC") {
+        // Pure storage-definition statements - their layout (offset/length) is handled entirely
+        // at parse time (see AsmViewProvider's CSECT self-storage table / DsectParser for DSECT
+        // fields); a DC's literal initial value isn't modeled into memory yet, so both are plain
+        // no-ops here, same as a real assembler treats them as generating data, not code.
         machine.psw++;
         return execute(machine);
         }
