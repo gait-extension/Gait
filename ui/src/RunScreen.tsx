@@ -741,7 +741,7 @@ function CodePanel() {
             <PanelFooter>
                 <span style={{ color: 'white', fontSize: 10, fontFamily: UI_FONT, textTransform: 'uppercase' }}>Queued Instruction:</span>
                 <span style={{ background: '#333333', borderRadius: 2, color: accentTextColor, fontSize: 10, fontFamily: UI_FONT, padding: '2px 6px' }}>
-                    {nextInstr?.codeLine.rawCode?.trim() || 'None'}
+                    {(nextInstr?.codeLine.rawCode ? stripInlineComment(nextInstr.codeLine.rawCode) : '') || 'None'}
                 </span>
                 <span style={{ flex: 1 }}/>
                 <span style={{ color: 'white', fontSize: 10, fontFamily: UI_FONT, textTransform: 'uppercase' }}>COND:</span>
@@ -779,12 +779,28 @@ function tokenizeOperandSegment(segment: string): CodeToken[] {
     return tokens;
 }
 
+// Finds the first whitespace character that isn't inside a quoted literal (`'...'`) - marks
+// where the operand field ends and a free-text comment begins. Real fixed-format HLASM can't
+// have an unquoted space within the operand field at all, so ANY such whitespace (not just a
+// run of several) is the boundary - a quoted operand value can still contain its own spaces
+// (e.g. `CL8'OP      '`, `=C'Hello World!'`), which this skips right over. A doubled quote
+// (`''`, HLASM's escape for a literal quote inside a string) still ends up "inside" correctly
+// afterward: the first quote flips out, the second flips right back in.
+function findUnquotedWhitespace(segment: string): number {
+    let inQuote = false;
+    for (let i = 0; i < segment.length; i++) {
+        const ch = segment[i];
+        if (ch === "'") { inQuote = !inQuote; continue; }
+        if (!inQuote && (ch === ' ' || ch === '\t')) return i;
+    }
+    return -1;
+}
+
 // Lightweight, display-only tokenizer for the Code panel - doesn't replicate the real parser's
 // rules. A line starting with '*' (same check csectParser/dsect_parser use) is one comment
 // color. Otherwise: a label only if the line doesn't start with whitespace (column 1), then the
-// instruction, then operands up to the first 2+-space gap (this codebase's demo-file convention
-// for separating operands from a free-text description) - everything past that gap is treated as
-// comment, so prose there never gets mistaken for a quoted literal.
+// instruction, then operands up to the first unquoted whitespace - everything past that is
+// treated as comment, so prose there never gets mistaken for a quoted literal.
 function tokenizeCodeLine(text: string): CodeToken[] {
     if (text[0] === '*') return [{ text, color: SYNTAX_COMMENT_COLOR }];
 
@@ -816,15 +832,27 @@ function tokenizeCodeLine(text: string): CodeToken[] {
     const afterLeadingWs = rest.slice(leadingWs.length);
     if (leadingWs) tokens.push({ text: leadingWs, color: SYNTAX_DEFAULT_COLOR });
 
-    const descMatch = afterLeadingWs.match(/\s{2,}/);
-    if (descMatch && descMatch.index !== undefined) {
-        tokens.push(...tokenizeOperandSegment(afterLeadingWs.slice(0, descMatch.index)));
-        tokens.push({ text: afterLeadingWs.slice(descMatch.index), color: SYNTAX_COMMENT_COLOR });
+    const commentStart = findUnquotedWhitespace(afterLeadingWs);
+    if (commentStart !== -1) {
+        tokens.push(...tokenizeOperandSegment(afterLeadingWs.slice(0, commentStart)));
+        tokens.push({ text: afterLeadingWs.slice(commentStart), color: SYNTAX_COMMENT_COLOR });
     } else {
         tokens.push(...tokenizeOperandSegment(afterLeadingWs));
     }
 
     return tokens;
+}
+
+// Strips whatever tokenizeCodeLine would gray out as a trailing comment (the free-text
+// description after the first 2+-space gap) from a raw source line - reuses that same tokenizer
+// rather than re-deriving the boundary, so the "Queued Instruction" footer always agrees with
+// what the Code panel itself displays as comment vs. real instruction text.
+function stripInlineComment(text: string): string {
+    return tokenizeCodeLine(text)
+        .filter(token => token.color !== SYNTAX_COMMENT_COLOR)
+        .map(token => token.text)
+        .join('')
+        .trim();
 }
 
 interface DividerToken extends CodeToken { dividerBefore: boolean; }
