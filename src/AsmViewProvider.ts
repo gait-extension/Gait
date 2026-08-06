@@ -929,17 +929,23 @@ function findCsectRegions(lines: string[]): CsectRegion[] {
     return regions;
 }
 
-// Listing-control directives real HLASM allows before the first CSECT/DSECT/START statement -
-// they have no runtime effect, so a header consisting only of these (plus comments/blank lines)
-// shouldn't count as "code" needing an implicit CSECT synthesized around it.
-const LISTING_ONLY_DIRECTIVES = new Set(['TITLE', 'SPACE', 'EJECT', 'PRINT', 'ICTL', 'ISEQ', 'PUNCH', 'REPRO']);
+// Directives real HLASM allows before the first CSECT/DSECT/START statement that have no runtime
+// effect on their own - pure listing control (TITLE, SPACE, ...), I/O layout declarations
+// (DCBD) csectParser already treats as inert, and EQU (a compile-time symbol value, not code -
+// and one that's ALREADY picked up regardless via buildEquates scanning a real CSECT's own
+// preCode, which is exactly what this leading span becomes once it's excluded here). A header
+// consisting only of these (plus comments/blank lines) shouldn't count as "code" needing an
+// implicit CSECT synthesized around it - e.g. hfibdemo.asm's `TITLE`/`DCBD`/register-name `EQU`
+// header, sitting above its own real `HFIBDEMO CSECT`, would otherwise spawn a bogus, empty
+// "CSECT 1" entry alongside the real one.
+const HEADER_ONLY_DIRECTIVES = new Set(['TITLE', 'SPACE', 'EJECT', 'PRINT', 'ICTL', 'ISEQ', 'PUNCH', 'REPRO', 'DCBD', 'EQU']);
 
 function hasImplicitCsectCode(lines: string[]): boolean {
     return lines.some(line => {
         if (!line.trim() || line[0] === '*') return false;
         const tokens = (line.match(/^(\S+)?\s+(\S+)(?:\s+(\S+))?/) || []).slice(1);
         const instr = tokens[1];
-        return !!instr && !LISTING_ONLY_DIRECTIVES.has(instr);
+        return !!instr && !HEADER_ONLY_DIRECTIVES.has(instr);
     });
 }
 

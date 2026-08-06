@@ -181,6 +181,13 @@ export function csectParser(preCode: string[], codeSegment: string[], machineSta
                 csectsFound.push(bareTokens[0] || '');
                 continue;
             }
+            if (bareTokens[1] === 'TITLE') {
+                // Pure listing directive, no runtime effect - its quoted string operand always
+                // starts with a quote character, which never matches codeLineRegex's op1 (hence
+                // landing here instead of the main instr-dispatch chain below, where AMODE/RMODE/
+                // DCBD are skipped the same way).
+                continue;
+            }
             showError(new Error(`Line ${i+1}: Could not parse '${thisLine.trim()}' as a valid instruction. Skipping this line.`));
             continue;
         }
@@ -199,11 +206,13 @@ export function csectParser(preCode: string[], codeSegment: string[], machineSta
             // register the name for USING <name>,<reg> (same as a plain CSECT statement).
             csectsFound.push(parsedGroups.label || '');
             continue;
-        } else if (parsedGroups.instr === 'AMODE' || parsedGroups.instr === 'RMODE') {
+        } else if (parsedGroups.instr === 'AMODE' || parsedGroups.instr === 'RMODE' || parsedGroups.instr === 'DCBD') {
             // Pure assembler directives, no runtime effect at all - harmless to skip. Every
             // CSECT's own body is now always parsed in full (see AsmViewProvider.interpret_code),
             // so these always show up here rather than sometimes living outside a
-            // manually-highlighted selection the way they used to.
+            // manually-highlighted selection the way they used to. DCBD (DEVD=DA-style operand)
+            // declares a DASD data control block layout for real I/O access - this interpreter
+            // has no I/O model at all, so it's just as inert here as AMODE/RMODE.
             continue;
         } else if (parsedGroups.instr === 'STORAGE') {
             // Unlike AMODE/RMODE, STORAGE is a real GETMAIN/FREEMAIN macro, not an inert
