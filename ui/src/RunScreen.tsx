@@ -1436,6 +1436,11 @@ function MemoryPanel(props: { onHeaderMinWidthChange?: (width: number) => void }
     const [mode, setMode] = useState<ByteMode>('hex');
     const containerRef = useRef<HTMLDivElement>(null);
     const [bytesPerRow, setBytesPerRow] = useState<number>(16);
+    // Set whenever a change elsewhere (Run/Step, or a Fields-panel edit) lands somewhere this
+    // panel should jump to - drives both the DSECT dropdown switch and the row scroll below.
+    // Kept as the raw address (not a precomputed row index) so it stays correct across
+    // bytesPerRow's own responsive changes, which the effect that computes it doesn't depend on.
+    const [scrollToAddress, setScrollToAddress] = useState<number | null>(null);
 
     // Measures the space actually available for the table (not the table itself, which would
     // create a feedback loop) so it can switch from 16 to 32 bytes per row once there's enough
@@ -1462,6 +1467,46 @@ function MemoryPanel(props: { onHeaderMinWidthChange?: (width: number) => void }
     });
     const activePage = addresses.includes(page) ? page : addresses[0];
     const toDisplay = activePage ? memory[parseInt(activePage, 10)] : [];
+
+    // A change elsewhere (Run/Step, or an edit made through the Fields panel) should bring
+    // whatever block it landed in into view here automatically, rather than leaving the view
+    // sitting on whatever DSECT happened to be shown before - e.g. a write into DSA shouldn't
+    // require manually finding and selecting DSA from the dropdown first. Skipped when THIS
+    // panel is what caused the change (same convention the highlighting below already uses) -
+    // jumping the view while the user is mid-edit here would fight them.
+    useEffect(() => {
+        if (changeSource === 'memory-panel' || changedAddresses.size === 0) return;
+        // Insertion order matches write order (see MachineStore's Set construction from the
+        // backend's own touched-address list) - the first one is as good a representative as
+        // any when a single instruction touches several bytes at once (e.g. STM).
+        const changedAddr = changedAddresses.values().next().value as number;
+        const blockBase = addresses.map(Number).find(base => changedAddr >= base && changedAddr < base + memory[base].length);
+        if (blockBase === undefined) return;
+        setPage(String(blockBase));
+        setScrollToAddress(changedAddr);
+    }, [changedAddresses, changeSource]);
+
+    const changedRowRef = useRef<HTMLTableRowElement>(null);
+    useEffect(() => {
+        const row = changedRowRef.current;
+        // The actual scrolling container is PanelBody's own div (containerRef's direct parent,
+        // set to overflow:'auto') - scrollIntoView() isn't used here because it walks the WHOLE
+        // ancestor chain looking for scrollable containers, and can nudge outer ones by a stray
+        // pixel even when they have no visible scrollbar (overflow:hidden is still a valid
+        // programmatic scroll target) - visible as the whole webview jittering on every scroll.
+        // Computing the offset directly against just this one container avoids that entirely.
+        const container = containerRef.current?.parentElement;
+        if (!row || !container) return;
+        const rowRect = row.getBoundingClientRect();
+        const containerRect = container.getBoundingClientRect();
+        const rowTopWithinContainer = rowRect.top - containerRect.top + container.scrollTop;
+        container.scrollTop = rowTopWithinContainer - (container.clientHeight - rowRect.height) / 2;
+    }, [scrollToAddress, activePage]);
+    // Recomputed from bytesPerRow every render (not stored alongside scrollToAddress) so a
+    // responsive column-count change doesn't leave it pointing at a stale row.
+    const scrollToRowIdx = scrollToAddress !== null && activePage && Number(activePage) <= scrollToAddress
+        ? Math.floor((scrollToAddress - Number(activePage)) / bytesPerRow)
+        : null;
 
     const rows: number[][] = [];
     for (let i = 0; i < toDisplay.length; i++) {
@@ -1545,7 +1590,7 @@ function MemoryPanel(props: { onHeaderMinWidthChange?: (width: number) => void }
                                     {rows.map((row, i) => {
                                         const addr = parseInt(activePage, 10) + bytesPerRow * i;
                                         return (
-                                            <tr key={i}>
+                                            <tr key={i} ref={i === scrollToRowIdx ? changedRowRef : undefined}>
                                                 <th style={{ textAlign: 'left', color: 'white', fontFamily: MONO, fontSize: 12, fontWeight: 400, padding: '4px 8px', border: BORDER, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                                                     0x{addr.toString(16).toUpperCase()}
                                                 </th>
