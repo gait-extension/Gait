@@ -62,6 +62,16 @@ function buildEquates(lines: string[]): Map<string, number> {
         const match = line.match(equRegex);
         if (match?.groups) {
             equates.set(match.groups.name, parseInt(match.groups.value, 10));
+            continue;
+        }
+        // YREGS is a real HLASM system macro (from SYS1.MACLIB) that expands to exactly the
+        // register-name equates (R0 EQU 0 ... R15 EQU 15) several demo files already write out
+        // by hand at the top of the module - recognized directly here rather than needing a real
+        // macro-expansion pass, since producing those equates is all it does for this
+        // interpreter's purposes (a naming convenience with no runtime effect of its own).
+        const tokens = (line.match(/^(\S+)?\s+(\S+)(?:\s+(.+))?/) || []).slice(1);
+        if (tokens[1] === 'YREGS') {
+            for (let n = 0; n <= 15; n++) equates.set(`R${n}`, n);
         }
     }
     return equates;
@@ -186,6 +196,11 @@ export function csectParser(preCode: string[], codeSegment: string[], machineSta
                 // starts with a quote character, which never matches codeLineRegex's op1 (hence
                 // landing here instead of the main instr-dispatch chain below, where AMODE/RMODE/
                 // DCBD are skipped the same way).
+                continue;
+            }
+            if (bareTokens[1] === 'YREGS') {
+                // A bare macro call, no operand at all - buildEquates already expanded it into
+                // the R0-R15 equates above; nothing left to do with the line itself.
                 continue;
             }
             showError(new Error(`Line ${i+1}: Could not parse '${thisLine.trim()}' as a valid instruction. Skipping this line.`));

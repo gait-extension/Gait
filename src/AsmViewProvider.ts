@@ -938,7 +938,7 @@ function findCsectRegions(lines: string[]): CsectRegion[] {
 // implicit CSECT synthesized around it - e.g. hfibdemo.asm's `TITLE`/`DCBD`/register-name `EQU`
 // header, sitting above its own real `HFIBDEMO CSECT`, would otherwise spawn a bogus, empty
 // "CSECT 1" entry alongside the real one.
-const HEADER_ONLY_DIRECTIVES = new Set(['TITLE', 'SPACE', 'EJECT', 'PRINT', 'ICTL', 'ISEQ', 'PUNCH', 'REPRO', 'DCBD', 'EQU']);
+const HEADER_ONLY_DIRECTIVES = new Set(['TITLE', 'SPACE', 'EJECT', 'PRINT', 'ICTL', 'ISEQ', 'PUNCH', 'REPRO', 'DCBD', 'EQU', 'YREGS']);
 
 function hasImplicitCsectCode(lines: string[]): boolean {
     return lines.some(line => {
