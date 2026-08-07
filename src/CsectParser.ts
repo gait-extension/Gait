@@ -108,10 +108,22 @@ export function csectParser(preCode: string[], codeSegment: string[], machineSta
     // STM - `\d+\(\w+\)` matches a D(B) address (no explicit R prefix needed on the base
     // register, same as parseOperand's own dispReg), falling back to a bare word/DSECT field name.
     // op1's D(L,B) alternative (`\d+\(\w+,\w+\)`) allows a symbolic length (e.g. `0(DSA_LEN,R1)`),
-    // not just a numeric one - resolved later via resolveLengthToken. op2's `\d+\(,\w+\)`
-    // handles D(,B) with the index omitted (e.g. `4(,R1)`), a common way to write a plain
-    // base+displacement address for an RX-format instruction's second operand.
-    let codeLineRegex = /^(?<label>\S+)?\s+(?<instr>\w+)\s+(?<op1>(?:R\d+|\d+\(\w+,\w+\)|TEXT=\w+|-?\w+|\*))(?:,(?<op2>(?:R\d+|\d+(?:\(R\d+\))|\d+\(,\w+\)|=?C['"][^'"]+['"]|=?X'[0-9A-F]+'|=?B'[01]+'|=?F'-?\d+'|=?P'-?\d+'|-?\w+)))?(?:,(?<op3>\d+\(\w+\)|-?\w+))?/;
+    // not just a numeric one - resolved later via resolveLengthToken. op2's own D(B) alternative
+    // (`\d+\(\w+\)`) matches op1/op3's exact same flexibility - it used to require a literal `R`
+    // prefix on the base register (`\(R\d+\)`), so a bare-number base like `ST 13,4(15)` fell
+    // through to the `-?\w+` catch-all, which (since `\w+` doesn't include parens) only captured
+    // "4" and silently dropped "(15)" - the displacement got used as the WHOLE address instead of
+    // an offset from R15, corrupting whatever real address 4 happened to collide with. op2's
+    // `\d+\(,\w+\)` handles D(,B) with the index omitted (e.g. `4(,R1)`), a common way to write a
+    // plain base+displacement address for an RX-format instruction's second operand - checked
+    // ahead of the D(B) alternative in the list below, but no ambiguity either way since `\w+`
+    // (D(B)'s pattern) can never match a leading comma. op1's `'[^']*'` alternative is WTO's own
+    // inline-message form (`WTO 'HELLO, WORLD!'`, real z/OS syntax) - an unprefixed quoted
+    // string, unlike every other quoted operand form here which needs a type letter (C/X/B/F/P)
+    // right before the quote. The comma inside "HELLO, WORLD!" doesn't get mistaken for the
+    // op1/op2 delimiter since `[^']*` consumes everything up to the FIRST closing quote, comma
+    // included, before the op2 group ever gets a chance to match.
+    let codeLineRegex = /^(?<label>\S+)?\s+(?<instr>\w+)\s+(?<op1>(?:R\d+|\d+\(\w+,\w+\)|TEXT=\w+|'[^']*'|-?\w+|\*))(?:,(?<op2>(?:R\d+|\d+\(,\w+\)|\d+\(\w+\)|=?C['"][^'"]+['"]|=?X'[0-9A-F]+'|=?B'[01]+'|=?F'-?\d+'|=?P'-?\d+'|-?\w+)))?(?:,(?<op3>\d+\(\w+\)|-?\w+))?/;
     for(let j = 0; j < preCode.length;j++){
         // Loop through code prior to selection to build USING list for highlighted code section
         let thisLine: string = preCode[j];
@@ -201,6 +213,13 @@ export function csectParser(preCode: string[], codeSegment: string[], machineSta
             if (bareTokens[1] === 'YREGS') {
                 // A bare macro call, no operand at all - buildEquates already expanded it into
                 // the R0-R15 equates above; nothing left to do with the line itself.
+                continue;
+            }
+            if (bareTokens[1] === 'LTORG') {
+                // Marks where the assembler should place pending literal pool constants (the
+                // `=C'...'`/`=F'...'` operands used throughout) - this interpreter resolves each
+                // literal inline wherever it's referenced instead of pooling them at assembly
+                // time, so LTORG itself has nothing left to do at this point.
                 continue;
             }
             showError(new Error(`Line ${i+1}: Could not parse '${thisLine.trim()}' as a valid instruction. Skipping this line.`));
@@ -429,6 +448,11 @@ function parseOperand(operand: string, machine: IMachineState, curUsings: UsingE
     // silently dropping the base register entirely.
     let dispRegNoIndex = /^(?<displace>\d+)\(,(?<reg>\w+)\)/;
     let inlineConstStr = /^=C["'](?<constStr>[^']+)["']/;
+    // WTO's own inline-message form (real z/OS syntax: `WTO 'HELLO, WORLD!'`) - an unprefixed
+    // quoted string, unlike inlineConstStr above which needs a leading `=C`. Reuses the same
+    // `constStr` named group so it's picked up by the exact same handling below with no
+    // additional branch needed - execute.ts's WTO case just checks operandType for this.
+    let wtoInlineStr = /^'(?<constStr>[^']*)'/;
     let inlineConstNum = /^=(?<prefix>[BFXP])'(?<constNum>[^']+)'/;
     let literalCReg = /^C'(?<char>\d+)'/;
     // Allows a leading minus so plain signed immediates (e.g. `AHI R2,-3`) resolve correctly -
@@ -442,6 +466,7 @@ function parseOperand(operand: string, machine: IMachineState, curUsings: UsingE
         [dispRegNoIndex, "base-displacement-length"],
         [dispReg, "base-displacement-length"],
         [inlineConstStr, "inline-const-str"],
+        [wtoInlineStr, "inline-const-str"],
         [inlineConstNum, "inline-const-num"],
         [literalCReg, "immediate"],
         [immediateVal, "immediate"],

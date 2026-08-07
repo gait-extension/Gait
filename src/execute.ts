@@ -350,24 +350,30 @@ export function execute(machine: IMachineState): boolean {
         alu.doOperation(ALUOp.AND, val, val);
 
     } else if (instr === "WTO") {
-        //load fullword register into address in operand 1
-        let offsetvalue = baseDisplacement(machine, op1);
+        if (op1.operandType === 'inline-const-str') {
+            // Real z/OS WTO's own inline-message form (`WTO 'HELLO, WORLD!'`) - the text is
+            // already known from the source line itself, no WTOPARM-shaped memory to read.
+            machine.wto += (op1.constStr ?? '') + '\n';
+        } else {
+            //load fullword register into address in operand 1
+            let offsetvalue = baseDisplacement(machine, op1);
 
-        //read length from first 2 bytes of displacemet
-        let length = machine.memory.readHalfword(offsetvalue);
-        let textoffset = offsetvalue + 2;
-        let i = 0;
-        let savestring = "";
+            //read length from first 2 bytes of displacemet
+            let length = machine.memory.readHalfword(offsetvalue);
+            let textoffset = offsetvalue + 2;
+            let i = 0;
+            let savestring = "";
 
-        while (i < length) {
-            let readbyte = machine.memory.readByte(textoffset + i);
-            if (readbyte === 0n) {
-                break;
+            while (i < length) {
+                let readbyte = machine.memory.readByte(textoffset + i);
+                if (readbyte === 0n) {
+                    break;
+                }
+                savestring = savestring.concat(String.fromCharCode(ebcdicToAscii(Number(readbyte))));
+                i++;
             }
-            savestring = savestring.concat(String.fromCharCode(ebcdicToAscii(Number(readbyte))));
-            i++;
+            machine.wto += savestring + '\n';
         }
-        machine.wto += savestring + '\n';
 
     } else if (instr === "MR") {
         checkEvenOddReg(op1.baseReg);
