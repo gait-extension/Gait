@@ -78,6 +78,25 @@ export interface InstructionSpec {
     mnemonic: string;
     name?: string;               // not necessary
     format: InstructionFormat;
+    /**
+     * The machine opcode this mnemonic assembles to (see Encode.encodeInstruction). How wide it is
+     * depends on the instruction's own format, exactly as it does in the real architecture, since
+     * S/360 opcodes are a single byte while later formats split or extend them:
+     *
+     *  - RR / RX / RS / SS      one byte, the whole opcode          (`LR` -> 0x18)
+     *  - RRE                    two bytes, both leading             (`AGR` -> 0xB908)
+     *  - RI-a / RIL-a           12 bits: a byte plus the extended nibble that shares byte 2
+     *                           with R1                             (`AHI` -> 0xA7A)
+     *  - RXY-a                  16 bits SPLIT - high byte leads, low byte trails the operands
+     *                                                               (`LLC` -> 0xE394)
+     *  - My-Jump                the complete first halfword, with the branch's fixed condition
+     *                           mask already baked in                (`JZ` -> 0xA784, BRC mask 8)
+     *  - My-Branch              BCR's one byte; the unconditional mask is implied by the mnemonic
+     *  - WTO / Macro-Obtain     the two-byte SVC the macro reduces to (`WTO` -> 0x0A23, SVC 35)
+     *
+     * Absent for statements that generate no code at all (DS/DC, which produce data instead).
+     */
+    opcode?: number;
     opCode?: OperandType[];            //Put in for future use
     execution?: (machine: IMachineState, operands: Operand[]) => void;
 }
@@ -173,7 +192,27 @@ export interface DCinterface {
 /**
  * USING array entry type for CSECT parsing 
  */
+/**
+ * One constant in a CSECT's literal pool - a `=F'0'` / `=C'Hello'` / `=CL8'...'` reference that the
+ * assembler emitted as real bytes in storage (see CsectParser's computeCsectLayout/encodeLiteral).
+ * Lives here rather than in CsectParser so IMachineState can carry these through to the webview
+ * without the two modules importing each other.
+ */
+export interface LiteralEntry {
+    text: string;        // exactly as written, e.g. "=F'0'" - also the pool's dedup key
+    offset: number;      // byte offset within the CSECT, like any other piece of its storage
+    bytelength: number;
+    bytes: number[];     // the constant's assembled value, as placed into memory
+}
+
 export interface UsingEntry {
-    dsectName: string;        //DSECT name to look at 
+    dsectName: string;        //DSECT name to look at
     usingReg: RegisterName;   //Register DSECT is USING
+    // For `USING *,reg` only: the CSECT-relative byte offset the statement appeared at - i.e. the
+    // address the programmer is promising `reg` will hold at runtime (normally put there by a
+    // `BALR reg,0` immediately above it). A symbol at CSECT offset F then encodes as
+    // displacement F - baseOffset from that register, exactly as a real assembler computes it.
+    // Absent for a named DSECT's USING, whose fields are already offsets from the DSECT's own
+    // start and so need no rebasing.
+    baseOffset?: number;
 }

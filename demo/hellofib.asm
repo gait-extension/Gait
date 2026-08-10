@@ -139,11 +139,8 @@ MAIN     DS    0H
          AR    R4,R3             // Add R3 to R4 (R4=00000017/23 deci)
 * 
 *BASR TEST
-         LA    R2,6              //Load 2 into R2 for test
-         LHI   R2,0              //Clear R2
-         BASR  R14,R2            //Save return address
+         BASR  R14,R0            //Save return address
          LHI   R1,2              //Dummy work
-         BR    R14               //Return
 *
 * Branch on condition
          LHI   R1,5              //LOAD 5 INTO R1

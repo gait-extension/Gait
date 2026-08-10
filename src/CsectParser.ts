@@ -6,10 +6,214 @@ import {    //Import the objects from ParserInterfaces
     CodeLine,
     Operand,
     OperandType,
-    UsingEntry
+    UsingEntry,
+    DSinterface,
+    LiteralEntry
 } from '././ParserInterfaces';
 import IMachineState, { RegisterName } from './IMachineState'; //Import the registers and their names.
 import { asciiToEbcdic } from './Ebcdic';
+import { dsect_parser } from './DsectParser';
+import { packDecimal } from './Packed';
+
+// Statements that don't generate anything and so never advance the location counter - assembler
+// directives, listing controls, and the macros this interpreter treats as inert. Everything NOT in
+// here either encodes a machine instruction (advancing by its format's byte length) or reserves
+// storage (DS/DC, advancing by the data's own size).
+const NO_CODE_DIRECTIVES = new Set([
+    'CSECT', 'START', 'DSECT', 'USING', 'DROP', 'EQU', 'AMODE', 'RMODE',
+    'DCBD', 'LTORG', 'END', 'TITLE', 'YREGS', 'SPACE', 'EJECT', 'PRINT',
+    'ICTL', 'ISEQ', 'PUNCH', 'REPRO',
+]);
+
+// A literal (`=F'0'`, `=C'Hello'`, `=X'00FF'`, ...) as written in the source. Real HLASM doesn't
+// treat these as immediate values at all: it collects them, emits each distinct one ONCE as a
+// constant in a literal pool, and rewrites every reference into an ordinary base-displacement
+// address pointing at it. Matched with `CL\d+` ahead of bare `C` so an explicit-length character
+// literal isn't mistaken for a zero-length one followed by junk.
+const LITERAL_PATTERN = /=(?:CL\d+|C|X|B|F|H|P)'[^']*'/;
+const LITERAL_SCAN = new RegExp(LITERAL_PATTERN.source, 'g');
+
+// Assembles one literal into the bytes a real assembler would emit for it. Returns null for a form
+// that isn't modeled, which leaves the reference to fall back to its old immediate-value handling
+// rather than silently resolving to the wrong address.
+function encodeLiteral(text: string): number[] | null {
+    const match = text.match(/^=(CL\d+|C|X|B|F|H|P)'([^']*)'$/);
+    if (!match) return null;
+    const [, type, value] = match;
+
+    if (type.startsWith('CL')) {
+        // Explicit length: blank-padded (or truncated) to exactly that many bytes, per HLASM -
+        // blanks, deliberately not zeros, which is what makes `=CL8'CUSP    '` compare correctly
+        // against a blank-padded field.
+        const width = parseInt(type.slice(2), 10);
+        return Array.from({ length: width }, (_, i) => asciiToEbcdic(value.codePointAt(i) ?? 0x20));
+    }
+    if (type === 'C') {
+        // Character data is held in memory as EBCDIC, same as every other byte this interpreter
+        // stores (see Ebcdic.ts) - the panels decode it back for display.
+        return [...value].map(ch => asciiToEbcdic(ch.codePointAt(0)!));
+    }
+    if (type === 'X') {
+        const hex = value.length % 2 ? '0' + value : value;
+        const bytes: number[] = [];
+        for (let i = 0; i < hex.length; i += 2) bytes.push(parseInt(hex.slice(i, i + 2), 16));
+        return bytes.length ? bytes : null;
+    }
+    if (type === 'B') {
+        const bits = value.padStart(Math.ceil(value.length / 8) * 8, '0');
+        const bytes: number[] = [];
+        for (let i = 0; i < bits.length; i += 8) bytes.push(parseInt(bits.slice(i, i + 8), 2));
+        return bytes.length ? bytes : null;
+    }
+    if (type === 'F' || type === 'H') {
+        const width = type === 'F' ? 4 : 2;
+        const parsed = parseInt(value, 10);
+        if (Number.isNaN(parsed)) return null;
+        // Two's complement in the constant's own width, big-endian - exactly how readFullword and
+        // readHalfword will interpret these bytes back out again.
+        let raw = BigInt.asUintN(width * 8, BigInt(parsed));
+        const bytes = new Array<number>(width);
+        for (let i = width - 1; i >= 0; i--) { bytes[i] = Number(raw & 0xFFn); raw >>= 8n; }
+        return bytes;
+    }
+    if (type === 'P') {
+        const parsed = parseInt(value, 10);
+        if (Number.isNaN(parsed)) return null;
+        // A packed literal is sized to just fit its own digits plus the sign nibble, which is what
+        // HLASM does when no explicit length is given.
+        const digits = value.replace('-', '').length;
+        return packDecimal(BigInt(parsed), Math.floor(digits / 2) + 1).bytes;
+    }
+    return null;
+}
+
+// What one CSECT's location counter produced for its whole body - the result of the assembler's
+// first pass, before any operand can be resolved (a symbol's own address usually isn't known until
+// the entire section has been scanned, since data is conventionally declared BELOW the code that
+// references it).
+export interface CsectLayout {
+    // codeSegment line index -> that statement's byte offset within the CSECT. What makes the
+    // second pass able to stamp each instruction with a real address without re-deriving (and
+    // risking disagreeing about) the counter.
+    lineOffsets: Map<number, number>;
+    // Symbol name -> its byte offset within the CSECT. Covers BOTH code labels (branch targets,
+    // and the target of a `LA reg,LABEL`) and DS/DC storage labels, exactly as one symbol table
+    // does in a real assembler - they share one address space, so they share one table.
+    labelOffsets: Map<string, number>;
+    // This CSECT's own DS/DC storage, offsets already relative to the CSECT's start (i.e. past
+    // the code), ready to be addressed through whatever `USING *,reg` establishes.
+    selfStorageFields: DSinterface[];
+    // Every distinct literal this CSECT references, keyed by its source text, each placed in a
+    // literal pool at its LTORG (or at the end of the section if there wasn't one).
+    literals: Map<string, LiteralEntry>;
+    codeLength: number;
+    totalLength: number;
+}
+
+// The assembler's FIRST PASS over one CSECT: walk every statement in order, advancing a location
+// counter, and record where each statement and each label lands. Deliberately needs nothing but
+// each line's mnemonic - no operand resolution at all - which is exactly what makes it able to run
+// before the second pass, and therefore what lets a reference to a symbol declared later in the
+// section (the normal case for storage at the bottom of a CSECT) resolve to a real address.
+export function computeCsectLayout(codeSegment: string[]): CsectLayout {
+    const lineOffsets = new Map<number, number>();
+    const labelOffsets = new Map<string, number>();
+    const selfStorageFields: DSinterface[] = [];
+    const literals = new Map<string, LiteralEntry>();
+    let locationCounter = 0;
+    let codeLength = 0;
+
+    // Literals referenced since the last pool was written out. LTORG emits everything accumulated
+    // so far and starts a fresh batch, so a module with several LTORGs gets several pools - each
+    // holding only the literals used above it, which is what keeps every pool within a 12-bit
+    // displacement of the code that references it in real HLASM.
+    let pendingLiterals: string[] = [];
+    const writeLiteralPool = () => {
+        for (const text of pendingLiterals) {
+            // Deduplicated across ALL pools, not just within one. Real HLASM would emit a fresh
+            // copy in this pool, since the earlier pool's copy may be too far away to reach with a
+            // 12-bit displacement - a limit this interpreter doesn't impose, so reusing the one
+            // copy is always addressable here and keeps the pool smaller.
+            if (literals.has(text)) continue;
+            const bytes = encodeLiteral(text);
+            if (bytes === null) continue;
+            literals.set(text, { text, offset: locationCounter, bytelength: bytes.length, bytes });
+            locationCounter += bytes.length;
+        }
+        pendingLiterals = [];
+    };
+
+    for (let i = 0; i < codeSegment.length; i++) {
+        const line = codeSegment[i];
+        if (!line.trim() || line[0] === '*') continue;
+        // Same lenient tokenizer the rest of the parser uses - third token captures the remainder
+        // of the line so a quoted DC value keeps its internal spaces (see dsect_parser).
+        const tokens = (line.match(/^(\S+)?\s+(\S+)(?:\s+(.+))?/) || []).slice(1);
+        const label = tokens[0];
+        const instr = tokens[1];
+        if (!instr) continue;
+
+        lineOffsets.set(i, locationCounter);
+        // A label takes the location counter's CURRENT value - before this statement advances it -
+        // whatever kind of statement carries it. That single rule is what makes `MAIN DS 0H` (a
+        // zero-length marker) name the instruction that follows it, and `SAVE DS 18F` name its own
+        // reserved bytes. EQU is the one exception: `RETURN EQU *` genuinely names this location,
+        // but `R1 EQU 1` defines a plain numeric constant that has nothing to do with any address
+        // (and is picked up by buildEquates instead) - registering the latter here would turn every
+        // `R1` in the module into an address.
+        if (label && (instr !== 'EQU' || tokens[2]?.trim() === '*')) {
+            labelOffsets.set(label, locationCounter);
+        }
+
+        // Note every literal this statement references, to be emitted at the next pool. Scanned
+        // over the operand field only (tokens[2] holds the rest of the line), which is the one
+        // place a literal can legally appear.
+        for (const found of (tokens[2] ?? '').match(LITERAL_SCAN) ?? []) {
+            if (!pendingLiterals.includes(found)) pendingLiterals.push(found);
+        }
+
+        if (instr === 'LTORG') {
+            // LTORG is precisely a "write the literal pool HERE" directive - the one statement
+            // whose whole purpose is placing data, even though it generates no code of its own.
+            writeLiteralPool();
+            continue;
+        }
+
+        if (NO_CODE_DIRECTIVES.has(instr)) continue;
+
+        if (instr === 'DS' || instr === 'DC') {
+            // Reuse the DSECT field parser for the type/length rules (CL8, XL64, F, H, D, PL...) -
+            // a CSECT's own storage declarations follow exactly the same syntax as a DSECT's.
+            const field = dsect_parser(line, locationCounter);
+            // A zero-length DS (`MAIN DS 0H`, `FIB DS 0H`) reserves nothing - it's purely a
+            // location marker naming whatever follows it, virtually always a branch target. It's
+            // already in labelOffsets above like any other label; keeping it OUT of the storage
+            // field list is what lets it resolve as a code label (which preserves the operand's
+            // constStr, and so keeps label-based branches like `J FIB` working) rather than as a
+            // base-register-relative data field.
+            if (field.Name && !(!field.isDC && field.bytelength === 0)) selfStorageFields.push(field);
+            locationCounter += field.bytelength;
+            continue;
+        }
+
+        // A real machine instruction: advances by however many bytes its format encodes to.
+        // `STORAGE` is spelled differently in the source than in the instruction table (where it's
+        // registered as STORAGE_OBTAIN, since csectParser reads its OBTAIN/RELEASE keyword operands
+        // itself) - mapped here so this pass advances the counter by exactly the length csectParser
+        // will then stamp onto the instruction, instead of falling back to the table's default.
+        locationCounter += getInstruction(instr === 'STORAGE' ? 'STORAGE_OBTAIN' : instr).format.length;
+        // Tracked separately from the running counter so trailing DS/DC storage isn't counted as
+        // branchable code - resolveCodeAddress uses this boundary to tell "returned past the last
+        // instruction" apart from "branched into the data region".
+        codeLength = locationCounter;
+    }
+
+    // No LTORG anywhere (or literals used after the last one): HLASM writes whatever is still
+    // outstanding as a final pool at the end of the section.
+    writeLiteralPool();
+
+    return { lineOffsets, labelOffsets, selfStorageFields, literals, codeLength, totalLength: locationCounter };
+}
 
 // Resolves a register operand TOKEN to its numeric index (0-15) the way real HLASM determines a
 // register: a plain decimal number (`2`), or a name EQU'd to one (`R1 EQU 1`, then `R1`). There is
@@ -91,7 +295,11 @@ function registerTokenToName(token: string, equates: Map<string, number>): Regis
 // directly - the caller decides where each CSECT's result goes. USING/DROP side effects (base
 // register writes via loadDSECTOffset) still apply straight to machineState, since those are
 // meant to establish that CSECT's own addressability on the shared, real register file.
-export function csectParser(preCode: string[], codeSegment: string[], machineState: IMachineState, csectAddresses: Map<string, number> = new Map()): { parsedCode: Instruction[], equates: Map<string, number> } {
+//
+// This is the assembler's SECOND PASS: `layout` is the first pass's result (see
+// computeCsectLayout) and `loadAddress` is where this CSECT actually got loaded, so every symbol
+// resolves to a genuine byte address in the same address space the data lives in.
+export function csectParser(preCode: string[], codeSegment: string[], machineState: IMachineState, csectAddresses: Map<string, number> = new Map(), layout: CsectLayout = computeCsectLayout(codeSegment), loadAddress: number = 0): { parsedCode: Instruction[], equates: Map<string, number> } {
     let inError = 0;
     let errorLine = 0;
     let parsedCodeLines: Instruction[] = [];
@@ -123,7 +331,10 @@ export function csectParser(preCode: string[], codeSegment: string[], machineSta
     // right before the quote. The comma inside "HELLO, WORLD!" doesn't get mistaken for the
     // op1/op2 delimiter since `[^']*` consumes everything up to the FIRST closing quote, comma
     // included, before the op2 group ever gets a chance to match.
-    let codeLineRegex = /^(?<label>\S+)?\s+(?<instr>\w+)\s+(?<op1>(?:R\d+|\d+\(\w+,\w+\)|TEXT=\w+|'[^']*'|-?\w+|\*))(?:,(?<op2>(?:R\d+|\d+\(,\w+\)|\d+\(\w+\)|=?C['"][^'"]+['"]|=?X'[0-9A-F]+'|=?B'[01]+'|=?F'-?\d+'|=?P'-?\d+'|-?\w+)))?(?:,(?<op3>\d+\(\w+\)|-?\w+))?/;
+    // op2's literal alternatives allow an explicit character length (`=CL8'CUSP    '`) and the
+    // halfword form (`=H'5'`), and accept lowercase hex - all real HLASM literal syntax that the
+    // literal pool now assembles (see LITERAL_PATTERN/encodeLiteral).
+    let codeLineRegex = /^(?<label>\S+)?\s+(?<instr>\w+)\s+(?<op1>(?:R\d+|\d+\(\w+,\w+\)|TEXT=\w+|'[^']*'|-?\w+|\*))(?:,(?<op2>(?:R\d+|\d+\(,\w+\)|\d+\(\w+\)|=?CL?\d*['"][^'"]*['"]|=?X'[0-9A-Fa-f]+'|=?B'[01]+'|=?[FH]'-?\d+'|=?P'-?\d+'|-?\w+)))?(?:,(?<op3>\d+\(\w+\)|-?\w+))?/;
     for(let j = 0; j < preCode.length;j++){
         // Loop through code prior to selection to build USING list for highlighted code section
         let thisLine: string = preCode[j];
@@ -240,13 +451,21 @@ export function csectParser(preCode: string[], codeSegment: string[], machineSta
             // register the name for USING <name>,<reg> (same as a plain CSECT statement).
             csectsFound.push(parsedGroups.label || '');
             continue;
-        } else if (parsedGroups.instr === 'AMODE' || parsedGroups.instr === 'RMODE' || parsedGroups.instr === 'DCBD') {
+        } else if (parsedGroups.instr === 'AMODE' || parsedGroups.instr === 'RMODE' || parsedGroups.instr === 'DCBD' || parsedGroups.instr === 'LTORG' || parsedGroups.instr === 'END') {
             // Pure assembler directives, no runtime effect at all - harmless to skip. Every
             // CSECT's own body is now always parsed in full (see AsmViewProvider.interpret_code),
             // so these always show up here rather than sometimes living outside a
             // manually-highlighted selection the way they used to. DCBD (DEVD=DA-style operand)
             // declares a DASD data control block layout for real I/O access - this interpreter
-            // has no I/O model at all, so it's just as inert here as AMODE/RMODE.
+            // has no I/O model at all, so it's just as inert here as AMODE/RMODE. LTORG normally
+            // takes no operand at all (see the bareTokens fallback above, which catches a truly
+            // bare `LTORG`) - it lands HERE instead whenever it has a trailing inline comment
+            // (e.g. `LTORG                  Literal pool`), since codeLineRegex's op1 is
+            // mandatory and greedily matches the comment's first word as if it were one. END
+            // (with its entry-point operand, e.g. `END HELLO`) is otherwise only ever recognized
+            // as a sentinel inside dsect_parser's own DSECT-field scanning - a completely separate
+            // pass from this one - so it had no handling at all here despite being the standard
+            // last statement of virtually every real HLASM module.
             continue;
         } else if (parsedGroups.instr === 'STORAGE') {
             // Unlike AMODE/RMODE, STORAGE is a real GETMAIN/FREEMAIN macro, not an inert
@@ -281,8 +500,12 @@ export function csectParser(preCode: string[], codeSegment: string[], machineSta
                     codeLine: thisCodeLine,
                     spec: getInstruction('STORAGE_OBTAIN'),
                     operands: [lengthOperand],
-                    offset: 0,
-                    bytelength: 0
+                    // Its real location, same as any other statement. Left hardcoded at 0 this
+                    // would put every STORAGE statement at the CSECT's own entry address, so a
+                    // branch to that address could resolve to one of them instead of the first
+                    // real instruction (resolveCodeAddress matches on offset).
+                    offset: layout.lineOffsets.get(i) ?? 0,
+                    bytelength: getInstruction('STORAGE_OBTAIN').format.length
                 };
                 parsedCodeLines.push(thisCodeInstr);
             }
@@ -297,7 +520,11 @@ export function csectParser(preCode: string[], codeSegment: string[], machineSta
                 showError(new Error(`Line ${errorLine}: '${parsedGroups.op2}' is not a valid register.`));
                 continue;
             }
-            let rc = addUsing(curUsings, parsedGroups.op1, usingReg, csectsFound);
+            // `USING *,reg` promises that `reg` holds the address of THIS point in the code - the
+            // location counter's value right here (USING itself generates nothing, so it hasn't
+            // advanced). Recording that offset is what lets a symbol reference below encode as a
+            // real displacement from the register, the same arithmetic a real assembler does.
+            let rc = addUsing(curUsings, parsedGroups.op1, usingReg, csectsFound, layout.lineOffsets.get(i) ?? 0);
             if(rc === 1){
                 //It is a CSECT name, continue
                 continue;
@@ -345,9 +572,10 @@ export function csectParser(preCode: string[], codeSegment: string[], machineSta
             showError(new Error(`Instruction '${parsedGroups.instr}' requires ${thisInstruction.format.operandTypes.length} operands, but ${currOperandCount} were used.`));
             continue;
         }
-        let op1 = parseOperand(parsedGroups.op1, machineState, curUsings, equates, thisInstruction.format.operandTypes[0], csectAddresses); //Obtains the parsed operand
-        let op2 = parseOperand(parsedGroups.op2, machineState, curUsings, equates, thisInstruction.format.operandTypes[1], csectAddresses);
-        let op3 = parseOperand(parsedGroups.op3, machineState, curUsings, equates, thisInstruction.format.operandTypes[2], csectAddresses);
+        const symbols: SymbolContext = { layout, loadAddress };
+        let op1 = parseOperand(parsedGroups.op1, machineState, curUsings, equates, thisInstruction.format.operandTypes[0], csectAddresses, symbols); //Obtains the parsed operand
+        let op2 = parseOperand(parsedGroups.op2, machineState, curUsings, equates, thisInstruction.format.operandTypes[1], csectAddresses, symbols);
+        let op3 = parseOperand(parsedGroups.op3, machineState, curUsings, equates, thisInstruction.format.operandTypes[2], csectAddresses, symbols);
 
         if (!op1) {
             showError(new Error(`BAD OPERAND 1: ${parsedGroups.op1}`));
@@ -399,8 +627,12 @@ export function csectParser(preCode: string[], codeSegment: string[], machineSta
             codeLine: thisCodeLine,
             spec: thisInstruction,
             operands: codeOperands,
-            offset: 0, //Needs to be updated
-            bytelength: 0 //Needs to be updated
+            // The real byte offset the first pass's location counter assigned this statement -
+            // added to the CSECT's load address, this IS the instruction's address (see
+            // IMachineState.instructionAddress/resolveCodeAddress, which branch resolution uses to
+            // map register-held addresses back to an instruction).
+            offset: layout.lineOffsets.get(i) ?? 0,
+            bytelength: thisInstruction.format.length
         };
         parsedCodeLines.push(thisCodeInstr);
     }
@@ -411,7 +643,30 @@ export function csectParser(preCode: string[], codeSegment: string[], machineSta
     return { parsedCode: parsedCodeLines, equates };
 }
 
-function parseOperand(operand: string, machine: IMachineState, curUsings: UsingEntry[], equates: Map<string, number>, expectedType?: OperandType, csectAddresses: Map<string, number> = new Map()): Operand | null {
+// What the enclosing CSECT's own first pass worked out - needed to turn a bare symbol into a real
+// address (see the dsectVal handling below).
+interface SymbolContext {
+    layout: CsectLayout;
+    loadAddress: number;
+}
+
+// Forms the base-register + displacement pair a real assembler would encode for something sitting
+// at CSECT-relative `offset` - a field in the CSECT's own storage, or a constant in its literal
+// pool. The active `USING` recorded which register the programmer promised would hold the address
+// of the USING's own location, so the displacement is just how far past that point this sits; at
+// runtime baseDisplacement() adds the register back and the two halves cancel to the real address.
+function csectRelativeAddress(offset: number, curUsings: UsingEntry[], symbols?: SymbolContext): { baseReg: RegisterName, displacement: number } {
+    const selfUsing = curUsings.find(entry => entry.dsectName === '*');
+    if (selfUsing !== undefined) {
+        return { baseReg: selfUsing.usingReg, displacement: offset - (selfUsing.baseOffset ?? 0) };
+    }
+    // No USING covering the CSECT itself. Real HLASM rejects the reference outright ("no active
+    // USING"), but the absolute address is known regardless, so resolving it directly keeps a
+    // module that never established a base register running instead of failing to assemble.
+    return { baseReg: 'R0' as RegisterName, displacement: (symbols?.loadAddress ?? 0) + offset };
+}
+
+function parseOperand(operand: string, machine: IMachineState, curUsings: UsingEntry[], equates: Map<string, number>, expectedType?: OperandType, csectAddresses: Map<string, number> = new Map(), symbols?: SymbolContext): Operand | null {
     if(!operand) return null;
 
     // When the instruction's format says this operand IS a register, resolve it as one directly -
@@ -428,6 +683,36 @@ function parseOperand(operand: string, machine: IMachineState, curUsings: UsingE
             indexReg: 'R0',
             displacement: 0,
             length: 0,
+            immediate: 0,
+            mask: 0
+        };
+    }
+
+    // A literal (`=F'0'`, `=C'Hello'`, `=CL8'CUSP    '`, ...). Real HLASM assembles these into a
+    // literal pool and addresses them like any other storage, which is what this resolves to now -
+    // so a storage-to-storage instruction (CLC, CP, PACK, or A/S/M/D reading a fullword) genuinely
+    // reads the constant out of memory instead of needing its own special case for it. Only
+    // literals the pool actually assembled take this path; an unmodelled form falls through to the
+    // immediate-value handling further down, exactly as before.
+    const literalRef = operand.match(LITERAL_PATTERN);
+    const pooled = literalRef && symbols ? symbols.layout.literals.get(literalRef[0]) : undefined;
+    if (literalRef && pooled) {
+        const { baseReg, displacement } = csectRelativeAddress(pooled.offset, curUsings, symbols);
+        return {
+            operandStr: operand,
+            // Character literals keep `inline-const-str` (and their text) as well as their real
+            // address. MVC deliberately still copies from the text: its length comes from the
+            // TARGET field, so a short literal would otherwise drag in whatever bytes happen to
+            // follow it in the pool - which is what real hardware does, but is essentially never
+            // what the programmer meant, and would turn a WTO message into trailing garbage.
+            operandType: literalRef[0].startsWith('=C') ? 'inline-const-str' : 'base-displacement-length',
+            constStr: literalRef[0].startsWith('=C') ? literalRef[0].replace(/^=CL?\d*'|'$/g, '') : undefined,
+            baseReg,
+            indexReg: 'R0',
+            displacement,
+            length: pooled.bytelength,
+            // Deliberately 0: baseDisplacement() sums displacement AND immediate, so leaving the
+            // constant's value here too would corrupt the address it computes.
             immediate: 0,
             mask: 0
         };
@@ -517,20 +802,57 @@ function parseOperand(operand: string, machine: IMachineState, curUsings: UsingE
     } else if (operand1.groups?.dsect) {
         // do dsect processing
         let name = operand1.groups.dsect;
+        // THIS CSECT's own DS/DC storage is checked first, straight from its own first-pass
+        // layout: dsectParsed is module-wide (and holds a display copy of every CSECT's
+        // self-storage), so an identically-named field in a sibling CSECT could otherwise win.
+        const selfField = symbols?.layout.selfStorageFields.find(field => field.Name === name);
+
         let dsectField = undefined;
-        for(let ind = 0; ind < machine.dsectParsed.length; ind++){
-            dsectField = machine.dsectParsed[ind].find(field => field.Name === name);
-            if(dsectField !== undefined){
-                break;
+        if (selfField === undefined) {
+            for(let ind = 0; ind < machine.dsectParsed.length; ind++){
+                dsectField = machine.dsectParsed[ind].find(field => field.Name === name);
+                if(dsectField !== undefined){
+                    break;
+                }
             }
         }
-        if(dsectField === undefined && csectAddresses.has(name)){
-            // Another discovered CSECT's own name (e.g. `L R15,=A(OTHERCSECT)` in real HLASM) -
-            // resolves to that CSECT's synthetic base address, a plain numeric constant like a
-            // DSECT EQUATES field, needing no base register/USING of its own. execute.ts's
-            // BR/BASR decode this address back into a CSECT + offset and switch to it.
+
+        if (selfField !== undefined) {
+            // A field in this CSECT's own storage, addressed through `USING *,reg` - now resolved
+            // exactly the way a real assembler does it. The USING recorded which register the
+            // programmer promised would hold the address of the USING's own location; the
+            // displacement is simply how far this field sits past that point. At runtime
+            // baseDisplacement() then computes reg + (field - usingBase), and since a preceding
+            // `BALR reg,0` really did leave (loadAddress + usingBase) in that register, the two
+            // halves cancel to the field's true address. Code and data being one address space is
+            // what makes this work - the same reason it works on real hardware.
+            const resolved = csectRelativeAddress(selfField.offset, curUsings, symbols);
+            info.baseReg = resolved.baseReg;
+            info.displacement = resolved.displacement;
+            info.length = selfField.bytelength;
+        } else if(dsectField === undefined && csectAddresses.has(name)){
+            // Another discovered CSECT's own name (e.g. `LA R15,HELPER` / `L R15,=A(HELPER)` in
+            // real HLASM) - resolves to that CSECT's real load address, exactly what a link-edit
+            // would resolve the address constant to. execute.ts's BR/BASR map it straight back to
+            // that CSECT's first instruction via resolveCodeAddress.
             info.baseReg = 'R0' as RegisterName;
             info.displacement = csectAddresses.get(name)!;
+        } else if (dsectField === undefined && symbols?.layout.labelOffsets.has(name)) {
+            // A label in this CSECT's own code (a branch target, or the operand of a
+            // `LA reg,LABEL` taking its address). Resolves to a genuine instruction address now
+            // that the first pass assigns one - so `LA R2,CONTINUE` followed by `BALR R14,R2`
+            // actually reaches CONTINUE, rather than both operands quietly collapsing to 0 the way
+            // they did when a bare label carried no address at all. constStr is still set
+            // alongside it, since the label-matching branches (J/JZ/JNZ/BAS) resolve by NAME
+            // through jump() rather than by address.
+            info.baseReg = 'R0' as RegisterName;
+            info.displacement = symbols.loadAddress + symbols.layout.labelOffsets.get(name)!;
+            info.constStr = name;
+        } else if(dsectField === undefined && equates.has(name)){
+            // A plain `NAME EQU <number>` constant used as an operand value - a numeric symbol,
+            // not an address, so it needs no base register (same shape as a DSECT EQUATES field).
+            info.baseReg = 'R0' as RegisterName;
+            info.displacement = equates.get(name)!;
         } else if(dsectField === undefined){
             //May be a JUMP Label, need to store in constStr0
             info.baseReg = 'R0' as RegisterName;
@@ -596,15 +918,30 @@ function parseOperand(operand: string, machine: IMachineState, curUsings: UsingE
  * @param register  : Register used for the USING statement
  * @returns         : Zero, or 1 if it's a CSECT name
  */
-function addUsing(usingList: UsingEntry[], dsect: string, register: RegisterName, csects: string[]){
+function addUsing(usingList: UsingEntry[], dsect: string, register: RegisterName, csects: string[], baseOffset: number = 0){
     let foundIndex = csects.findIndex(ent => ent === dsect);
     if(foundIndex !== -1){
-        // Using is for CSECT Name, we can skip
+        // `USING <csectname>,reg` names the CSECT's own start, so it establishes addressability
+        // over that section exactly like `USING *,reg` written at offset 0 would - the two forms
+        // are interchangeable in real HLASM, and this is the one most modules actually use
+        // (`LR R12,R15` / `USING MYCSECT,R12` on entry). Recorded under the same '*' key so the
+        // CSECT's own storage and literal pool resolve through it either way. Still returns 1 so
+        // the caller skips the DSECT lookup - there's no DSECT of this name to find.
+        recordUsing(usingList, '*', register, 0);
         return 1;
     }
-    let entry: UsingEntry = {dsectName: dsect, usingReg: register};
-    usingList.push(entry);
+    recordUsing(usingList, dsect, register, baseOffset);
     return 0;
+}
+
+// Adds (or re-points) one USING entry. A repeat USING for the same name REPLACES the earlier one
+// rather than stacking behind it - that's what re-establishing addressability on a different
+// register means, and findUsing returns the first match, so an appended duplicate would otherwise
+// be permanently shadowed by the stale entry it was meant to supersede.
+function recordUsing(usingList: UsingEntry[], dsectName: string, register: RegisterName, baseOffset: number) {
+    const existing = usingList.findIndex(ent => ent.dsectName === dsectName);
+    if (existing !== -1) usingList.splice(existing, 1);
+    usingList.push({ dsectName, usingReg: register, baseOffset });
 }
 
 /**
@@ -662,15 +999,13 @@ function findUsing(usingList: UsingEntry[], dsectField: string, machine: IMachin
  */
 function loadDSECTOffset(dsectName: string, register: RegisterName, machine: IMachineState){
     if(dsectName === "*"){
-        // `USING *,reg` self-addresses the CSECT's OWN storage (see AsmViewProvider's
-        // buildCsectSelfStorage) - a real table for it only exists if this CSECT actually
-        // declared its own labeled DS/DC fields, registered under the name '*' the same way a
-        // named DSECT's fields are registered under its own name. If it didn't, this USING was
-        // never meant to address any real storage (e.g. a bare `USING *,reg` written purely to
-        // demonstrate the directive) - fall through to the old "load the current line number"
-        // placeholder below instead of erroring on a lookup that was never going to succeed.
-        const hasSelfStorage = machine.dsectParsed.some(fields => fields[0]?.DStype === 'name field' && fields[0].Name === '*');
-        if (!hasSelfStorage) return 1;
+        // `USING *,reg` self-addresses the CSECT's OWN storage - and like every USING on real
+        // hardware, it has NO runtime effect whatsoever. It's a pure assembly-time directive
+        // telling the assembler how to compute displacements; the register's actual value always
+        // comes from a real instruction (typically the `BALR reg,0` immediately above it). The
+        // only thing this statement contributes is the base OFFSET recorded by addUsing, which
+        // parseOperand then subtracts to form each field's displacement.
+        return 0;
     }
     let dsectEntry = undefined;
     let dsectEntryFound = 0;

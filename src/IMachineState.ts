@@ -1,6 +1,7 @@
 import Memory from "./Memory";
 import { DSinterface,
          DCinterface,
+         LiteralEntry,
          Instruction } from "./ParserInterfaces";
 
 //Register names
@@ -65,28 +66,68 @@ export interface CsectSection {
     // it, the same way AsmViewProvider.activateCsect does for a manual CSECT-dropdown switch.
     csectStartLine: number;
     csectEndLine: number;
+    // Where this CSECT was actually loaded in memory, exactly as a real link-edit/program-fetch
+    // would place it - one contiguous block holding its instructions followed by its own DS/DC
+    // storage, so code and data share ONE address space the way they do on real hardware. Every
+    // register-visible address (a BALR/BASR/BAL return address, a `LA reg,LABEL`, a bare CSECT
+    // name) is a genuine offset from here, dereferenceable through machine.memory like any other.
+    loadAddress: number;
+    // Byte length of just the instruction region (offset 0 up to the first byte past the last
+    // real instruction). Data declared by the CSECT's own DS/DC statements follows it, out to
+    // totalLength - so [loadAddress, loadAddress+codeLength) is branchable code and
+    // [loadAddress+codeLength, loadAddress+totalLength) is its storage.
+    codeLength: number;
+    totalLength: number;
+    // This CSECT's own DS/DC storage and literal pool, offsets relative to loadAddress - carried
+    // through from the first pass (see CsectParser.CsectLayout) purely so the Code panel's Object
+    // tab can lay the whole block out: which bytes are instructions, which are declared storage,
+    // and which are pooled constants. A plain array rather than the layout's Map, since a Map
+    // doesn't survive the JSON round trip to the webview.
+    selfStorageFields: DSinterface[];
+    literals: LiteralEntry[];
 }
 
-// Real HLASM CSECTs get real, contiguous load addresses at link-edit time, so a register can hold
-// a genuine cross-CSECT address (e.g. loaded from an address constant) and a branch through it
-// naturally lands in the right place. This interpreter has no unified code address space (psw is
-// just an index into whichever CSECT's own parsedCode is active) - these give each CSECT a
-// synthetic base address instead, spaced far enough apart that no real CSECT's instruction count
-// could ever collide with the next one's base. A value below CSECT_CODE_BASE is just an ordinary
-// same-CSECT psw index, exactly as before this existed.
-export const CSECT_CODE_BASE = 0x40000000;
-export const CSECT_CODE_STRIDE = 0x00100000;
+// A real OS hands a program a genuine return address in R14 before entry, pointing back into the
+// caller. This interpreter IS the caller, so `BR 14` through it means "the program is finished".
+// Deliberately far below Memory's own allocation pool (which starts at 0x18E00000 and only ever
+// grows upward), so it can never collide with a real CSECT load address or data block.
+export const RETURN_TO_CALLER_ADDRESS = 0x00A00000;
 
-export function csectAddressFor(csectIndex: number): number {
-    return CSECT_CODE_BASE + csectIndex * CSECT_CODE_STRIDE;
+// What to call a CSECT's memory block in the Fields/Memory panels when the section has no name of
+// its own - i.e. the implicit control section a module gets when it omits the CSECT/START
+// statement entirely. Shared so both the extension host and the webview label it identically.
+export const UNNAMED_CSECT_LABEL = '(unnamed CSECT)';
+
+// The real byte address of one instruction - the CSECT's load address plus the offset its own
+// location counter assigned it at parse time (see CsectParser.computeCsectLayout). An index one
+// past the last instruction resolves to the end of the code region, which is exactly where the
+// location counter would sit: that's the legitimate return address for a call made from the
+// CSECT's very last instruction.
+export function instructionAddress(machine: IMachineState, csectIndex: number, pswIndex: number): number | null {
+    const csect = machine.csects[csectIndex];
+    if (!csect) return null;
+    if (pswIndex === csect.parsedCode.length) return csect.loadAddress + csect.codeLength;
+    const instr = csect.parsedCode[pswIndex];
+    return instr ? csect.loadAddress + instr.offset : null;
 }
 
-// Splits a synthetic CSECT address back into which CSECT it names and the psw offset within it -
-// or null if it's not one at all (an ordinary in-CSECT psw index, or plain garbage).
-export function decodeCsectAddress(value: number): { csectIndex: number, offset: number } | null {
-    if (value < CSECT_CODE_BASE) return null;
-    const relative = value - CSECT_CODE_BASE;
-    return { csectIndex: Math.floor(relative / CSECT_CODE_STRIDE), offset: relative % CSECT_CODE_STRIDE };
+// Reverse of instructionAddress: which CSECT and instruction a real code address names, or null
+// if it doesn't land on an instruction boundary in any loaded CSECT (branching into the middle of
+// an instruction, into a CSECT's data region, or at a wild address - all genuine S0C1/S0C4
+// territory on real hardware).
+export function resolveCodeAddress(machine: IMachineState, address: number): { csectIndex: number, pswIndex: number } | null {
+    for (let i = 0; i < machine.csects.length; i++) {
+        const csect = machine.csects[i];
+        if (address < csect.loadAddress || address > csect.loadAddress + csect.totalLength) continue;
+        const offset = address - csect.loadAddress;
+        // Falling off the end of the code region is how a normal return lands once the program's
+        // last instruction has run - reported as "one past the last instruction" so execute()'s
+        // existing end-of-code check handles it, rather than as a bad address.
+        if (offset === csect.codeLength) return { csectIndex: i, pswIndex: csect.parsedCode.length };
+        const pswIndex = csect.parsedCode.findIndex(instr => instr.offset === offset);
+        return pswIndex === -1 ? null : { csectIndex: i, pswIndex };
+    }
+    return null;
 }
 
 interface IMachineState {

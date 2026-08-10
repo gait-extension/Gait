@@ -1,8 +1,9 @@
 import * as vscode from 'vscode';
-import IMachineState, { deserializeMachine, serializeMachine, getCurrentLineIdx, RegisterName, RegisterNames, csectAddressFor } from './IMachineState';
+import IMachineState, { deserializeMachine, serializeMachine, getCurrentLineIdx, RegisterName, RegisterNames, RETURN_TO_CALLER_ADDRESS, UNNAMED_CSECT_LABEL } from './IMachineState';
 import { dsect_parser } from './DsectParser';
 import Memory, { IMemoryBank } from './Memory';
-import { csectParser } from './CsectParser';
+import { csectParser, computeCsectLayout } from './CsectParser';
+import { encodeInstruction } from './Encode';
 import { execute, resetExecutionState } from './execute';
 import { DCinterface, DSinterface, Instruction } from "./ParserInterfaces";
 import { off } from 'process';
@@ -383,25 +384,45 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
             displayEnd: selectedRange ? Math.min(region.endLine, selectedRange.end + 1) : region.endLine,
         }));
 
-        // Every discovered CSECT's own synthetic base address (see IMachineState.csectAddressFor),
-        // keyed by name so a bare CSECT name anywhere in ANY of these CSECTs' own code (e.g.
-        // `L R15,OTHERCSECT`) resolves to it - lets a branch through that register reach another
-        // CSECT (see execute.ts's BR/BASR handling).
-        const csectAddresses = new Map(this.discoveredCsects.map((c, i) => [c.name, csectAddressFor(i)]));
+        // FIRST PASS, per CSECT: run each one's location counter over its whole body to work out
+        // where every instruction and every DS/DC field lands relative to the section's start (see
+        // CsectParser.computeCsectLayout), then LOAD it - one contiguous real memory block holding
+        // its code followed by its own storage, exactly as a real link-edit/program-fetch would
+        // place it. Everything downstream (instruction addresses, BALR/BASR return addresses,
+        // `LA reg,LABEL`, cross-CSECT branches) is a genuine offset from these load addresses, so
+        // this has to happen before any operand gets resolved in the second pass below.
+        const layouts = this.discoveredCsects.map(csect => computeCsectLayout(csect.codeSegmentLines));
+        const loadAddresses = layouts.map(layout => this.machineState.memory.allocateMemory(Math.max(layout.totalLength, 1)));
+
+        // Place each CSECT's literal pool into its block. Assembling a literal means emitting its
+        // value as a real constant in storage (that's the whole point of LTORG), so the bytes have
+        // to actually BE there before anything reads them - a `CLC FIELD,=F'0'` genuinely fetches
+        // this fullword from memory rather than being handed the number some other way.
+        layouts.forEach((layout, i) => {
+            for (const literal of layout.literals.values()) {
+                literal.bytes.forEach((byte, k) => this.machineState.memory.writeByte(loadAddresses[i] + literal.offset + k, byte));
+            }
+        });
+
+        // Keyed by name so a bare CSECT name anywhere in ANY of these CSECTs' own code (e.g.
+        // `LA R15,OTHERCSECT`) resolves to that CSECT's real entry-point address - which is all a
+        // branch through that register then needs (see execute.ts's resolveBranchTarget).
+        const csectAddresses = new Map(this.discoveredCsects.map((c, i) => [c.name, loadAddresses[i]]));
 
         // Real HLASM allows a CSECT to define its own DS/DC storage directly in its own body
         // (addressed via `USING *,reg` after establishing reg as a base register, e.g. `BALR
-        // 12,0` / `USING *,12`), rather than always routing storage through a separate DSECT.
-        // Built BEFORE csectParser runs (which needs `USING *,reg` in ANY of these CSECTs to
-        // already resolve to a real address) - see buildCsectSelfStorage's own comment for why
-        // this only affects CSECTs that actually declare their own labeled DS/DC fields.
-        for (const csect of this.discoveredCsects) {
-            const selfFields = buildCsectSelfStorage(csect.codeSegmentLines);
-            if (selfFields.length === 0) continue;
-            const totalBytes = selfFields.reduce((sum, field) => sum + field.bytelength, 0);
-            const nameField: DSinterface = { Name: '*', DStype: 'name field', bytelength: 0, multiplier: 0, offset: this.machineState.memory.allocateMemory(totalBytes), isDC: false };
+        // 12,0` / `USING *,12`) rather than routing storage through a separate DSECT. Registered
+        // here purely so the Fields/Memory panels can show it: the CSECT's own block is the base,
+        // and each field's offset is already relative to that (past the code), so the two panels
+        // display exactly the addresses the running code actually uses. Operand resolution itself
+        // reads the layout directly rather than this (see parseOperand), which keeps two CSECTs
+        // with identically-named fields from resolving to each other's storage.
+        this.discoveredCsects.forEach((csect, i) => {
+            const selfFields = layouts[i].selfStorageFields;
+            if (selfFields.length === 0) return;
+            const nameField: DSinterface = { Name: csect.name || UNNAMED_CSECT_LABEL, DStype: 'name field', bytelength: 0, multiplier: 0, offset: loadAddresses[i], isDC: false };
             this.machineState.dsectParsed.push([nameField, ...selfFields]);
-        }
+        });
 
         // Built in REVERSE file order so csect 0 (the default active one) is parsed LAST - its
         // own USING statements are then the ones left in effect on the shared register file once
@@ -412,7 +433,9 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
         for (let i = this.discoveredCsects.length - 1; i >= 0; i--) {
             const csect = this.discoveredCsects[i];
             try {
-                const { parsedCode, equates } = csectParser(csect.preCodeLines, csect.codeSegmentLines, this.machineState, csectAddresses);
+                // SECOND PASS: resolves every operand against the first pass's symbol table and
+                // this CSECT's real load address.
+                const { parsedCode, equates } = csectParser(csect.preCodeLines, csect.codeSegmentLines, this.machineState, csectAddresses, layouts[i], loadAddresses[i]);
                 mergedEquates = { ...mergedEquates, ...Object.fromEntries(equates) };
                 built[i] = {
                     name: csect.name,
@@ -421,16 +444,40 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
                     hiEnd: csect.displayEnd,
                     csectStartLine: csect.csectStartLine,
                     csectEndLine: csect.csectEndLine,
+                    loadAddress: loadAddresses[i],
+                    codeLength: layouts[i].codeLength,
+                    totalLength: layouts[i].totalLength,
+                    selfStorageFields: layouts[i].selfStorageFields,
+                    literals: [...layouts[i].literals.values()],
                     // Kept as the CSECT's FULL body (not trimmed to the display range) so a
                     // branch can still reach a label/subroutine outside it - see execute.ts.
                     parsedCode: toAbsoluteLines(parsedCode, csect.csectStartLine),
                 };
             } catch (e) {
                 this.displayError(e as Error);
-                built[i] = { name: csect.name, rawCode: '', hiStart: csect.displayStart, hiEnd: csect.displayEnd, csectStartLine: csect.csectStartLine, csectEndLine: csect.csectEndLine, parsedCode: [] };
+                built[i] = { name: csect.name, rawCode: '', hiStart: csect.displayStart, hiEnd: csect.displayEnd, csectStartLine: csect.csectStartLine, csectEndLine: csect.csectEndLine, loadAddress: loadAddresses[i], codeLength: layouts[i].codeLength, totalLength: layouts[i].totalLength, selfStorageFields: layouts[i].selfStorageFields, literals: [...layouts[i].literals.values()], parsedCode: [] };
             }
         }
         this.machineState.csects = built;
+
+        // Assemble each instruction into real machine code and place it at its own address, so the
+        // code region genuinely holds object code (see Encode.encodeInstruction). Necessarily after
+        // the second pass, since an encoding is built out of the resolved base/displacement fields.
+        // Never read back to execute anything - the interpreter runs the parsed instructions - so
+        // this is purely what the Object tab displays, and anything unencodable is left as zeros.
+        for (const csect of built) {
+            for (const instr of csect.parsedCode) {
+                const bytes = encodeInstruction(instr, csect.loadAddress);
+                if (!bytes) continue;
+                // Clamped to the length the location counter reserved, so a mis-sized encoding can
+                // never bleed into the neighbouring instruction's bytes.
+                bytes.slice(0, instr.bytelength).forEach((byte, k) => this.machineState.memory.writeByte(csect.loadAddress + instr.offset + k, byte));
+            }
+        }
+        // Loading a program isn't the program modifying storage - clear the write-tracking so the
+        // Memory panel doesn't flag every constant and instruction as "just changed" on a load.
+        this.machineState.memory.touched.clear();
+
         // Also surface DSECT-internal EQUs (e.g. `DSA_LEN EQU *-DSA`) in the Equates tab -
         // buildEquates only picks up plain `NAME EQU <number>` lines, not these, but dsect_parser
         // already resolves their value into the field's own `offset`.
@@ -472,16 +519,23 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
                 ? built[0].parsedCode[initialPsw].codeLine.lineNum
                 : -1;
             resetExecutionState();
-            // A real OS loader sets R14 to a genuine return address before a program starts;
-            // this interpreter has no caller, so R14 would otherwise stay 0 and round-trip
-            // unchanged through a program's own STM/LM epilogue - making its closing `BR R14`
-            // branch back to instruction 0 instead of ending. Seeding it to just past the last
-            // instruction lets that same BR land on the existing end-of-program check instead.
-            this.machineState.registers.R14 = BigInt(built[0].parsedCode.length);
+            // A real OS loader sets R14 to a genuine return address into the caller before a
+            // program starts; this interpreter IS the caller, so it seeds the dedicated
+            // "return to caller" address instead (see IMachineState.RETURN_TO_CALLER_ADDRESS).
+            // A program's closing `BR R14` - having round-tripped this value through its own
+            // STM/LM epilogue - then resolves to "the program is finished" rather than branching
+            // back into its own code.
+            this.machineState.registers.R14 = BigInt(RETURN_TO_CALLER_ADDRESS);
             // A real OS/360 loader also hands a program a genuine register-save area, with R13
             // already pointing at it, before the program's own entry linkage 18 fullwords (72
             // bytes) matches the real, standard IBM save-area size.
             this.machineState.registers.R13 = BigInt(this.machineState.memory.allocateMemory(72));
+            // Standard z/OS entry linkage also passes the program its own entry-point address in
+            // R15. That's what makes the near-universal `LR R12,R15` / `USING MYCSECT,R12` prologue
+            // work: R12 ends up holding the CSECT's real base, which every displacement the
+            // assembler computed off that USING is relative to. Without it R12 would start at 0 and
+            // each of those displacements would resolve against nothing.
+            this.machineState.registers.R15 = BigInt(built[0].loadAddress);
             this.machineState.dsectParsed.push([{ Name: '*SAVEAREA*', DStype: 'name field', bytelength: 0, multiplier: 0, offset: Number(this.machineState.registers.R13), isDC: false }]);
         }
 
@@ -524,8 +578,11 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
             : -1;
         resetExecutionState();
         try {
-            const csectAddresses = new Map(this.machineState.csects.map((c, i) => [c.name, csectAddressFor(i)]));
-            csectParser(cached.preCodeLines, cached.codeSegmentLines, this.machineState, csectAddresses);
+            const csectAddresses = new Map(this.machineState.csects.map(c => [c.name, c.loadAddress]));
+            // Reuses this CSECT's ALREADY-ALLOCATED load address - re-running the layout scan is
+            // cheap, but re-allocating would hand back a fresh block and orphan whatever the
+            // program has already written into its storage.
+            csectParser(cached.preCodeLines, cached.codeSegmentLines, this.machineState, csectAddresses, computeCsectLayout(cached.codeSegmentLines), csect.loadAddress);
         } catch (e) {
             this.displayError(e as Error);
         }
@@ -947,40 +1004,6 @@ function hasImplicitCsectCode(lines: string[]): boolean {
         const instr = tokens[1];
         return !!instr && !HEADER_ONLY_DIRECTIVES.has(instr);
     });
-}
-
-// Scans a CSECT's own body for its own labeled DS/DC storage statements (real HLASM allows a
-// CSECT to define storage directly in its own code, addressed via `USING *,reg` rather than a
-// separate DSECT) and lays them out exactly like dsect_parser already does for a real DSECT's
-// fields - a running byte offset, advanced by every DS/DC found (labeled or not, so an anonymous
-// alignment/filler statement still shifts everything after it), with only the LABELED ones kept
-// as addressable entries. Unlike interpret_dsect's own driver, an 'Unsupported' entry is kept
-// (not dropped) - a zero-length marker like `EXDATA DS 0C` still needs its own offset registered
-// even though its layout isn't otherwise modeled.
-function buildCsectSelfStorage(codeSegmentLines: string[]): DSinterface[] {
-    const fields: DSinterface[] = [];
-    let offsetCounter = 0;
-    for (const line of codeSegmentLines) {
-        if (line[0] === '*') continue;
-        const tokens = (line.match(/^(\S+)?\s+(\S+)(?:\s+(.+))?/) || []).slice(1);
-        if (tokens[1] !== 'DS' && tokens[1] !== 'DC') continue;
-        const field = dsect_parser(line, offsetCounter);
-        offsetCounter += field.bytelength;
-        // A zero-length DS (`DS 0H`, `DS 0F`, `DS 0C`, ...) is real HLASM's idiom for a plain
-        // location marker/alignment label - not a real reserved field - almost always meant as a
-        // branch target (e.g. `CONTINUE DS 0H`). It's harmless to the running offset either way
-        // (0 bytes), but registering it as an addressable self-storage field isn't what it's for,
-        // and would shadow it being resolved as a jump label instead once it's referenced that
-        // way. Checked on bytelength alone (not DStype) so it catches every zero-length DS the
-        // same way, regardless of which type-letter dsect_parser happened to detect (or didn't -
-        // `DS 0C` falls into its 'Unsupported' bucket, same intent as `DS 0H`/`DS 0F`). A DSECT's
-        // own zero-length fields are left alone - this only applies to a CSECT's own body, not
-        // dsect_parser's DSECT-scanning path.
-        if (field.Name && !(!field.isDC && field.bytelength === 0)) {
-            fields.push(field);
-        }
-    }
-    return fields;
 }
 
 // A CSECT's parsedCode is built from its FULL body (codeSegmentLines run start-to-end through

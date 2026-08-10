@@ -1,16 +1,32 @@
-import IMachineState, { nextRegister, RegisterName, RegisterNames, getCurrentLineIdx, decodeCsectAddress, csectAddressFor } from "./IMachineState";
+import IMachineState, { nextRegister, RegisterName, RegisterNames, getCurrentLineIdx, resolveCodeAddress, instructionAddress, RETURN_TO_CALLER_ADDRESS } from "./IMachineState";
 import * as vscode from 'vscode';
 import { Operand } from "./ParserInterfaces";
 import ALU, { ALUOp } from "./ALU";
 import { asciiToEbcdic, ebcdicToAscii } from "./Ebcdic";
 import { packDecimal, unpackDecimal, zonedToPacked, packedToZoned } from "./Packed";
-import { csectParser } from "./CsectParser";
+import { csectParser, computeCsectLayout } from "./CsectParser";
 
 function baseDisplacement(machine: IMachineState, op: Operand) {
     let base = (op.baseReg === 'R0') ? 0 : Number(machine.registers[op.baseReg]);
     let index = ((op.indexReg || 'R0') === 'R0') ? 0 : Number(machine.registers[op.indexReg]);
 
     return base + index + op.displacement + op.immediate;;
+}
+
+// A conditional branch's 4-bit condition mask. The mask is written as the instruction's first
+// operand, and both formats that carry one (BC's RX-b, BCR's RR) declare that position as a
+// REGISTER - so the parser resolves `BC 8,LABEL`'s mask into baseReg 'R8', and the value is the
+// register NUMBER. Reading it from `immediate` instead (as both handlers used to) always produced
+// 0, which is why no BC or BCR ever branched.
+function conditionMask(op: Operand): number {
+    return Math.max(0, RegisterNames.indexOf(op.baseReg)) & 0xF;
+}
+
+// Whether a condition mask selects the current condition code. The mask's high bit selects CC 0,
+// then 4 selects CC 1, 2 selects CC 2, and 1 selects CC 3 - so the bit to test is (3 - CC), not CC
+// itself. BCR had these reversed, which inverted every mask that wasn't all-ones.
+function maskSelectsConditionCode(mask: number, conditionCode: number): boolean {
+    return (mask & (1 << (3 - conditionCode))) !== 0;
 }
 
 // Reads a packed decimal operand's signed value - a =P'...' literal's value is already in
@@ -214,7 +230,8 @@ export function execute(machine: IMachineState): boolean {
         machine.didJump = true;
 
     } else if (instr === "BAS") {
-        machine.registers[op1.baseReg] = BigInt(machine.psw + 1);
+        // Real return ADDRESS, not a psw index - a matching `BR` resolves it as an address.
+        machine.registers[op1.baseReg] = BigInt(returnAddress(machine));
         op1.constStr = op2.constStr;
         jump(machine);
 
@@ -309,7 +326,7 @@ export function execute(machine: IMachineState): boolean {
         machine.registers[r1o] = quotient;
 
     } else if (instr === "BC") {
-        let conditionMask = op1.immediate || 0;   //First operand = condition mask
+        const mask = conditionMask(op1);   //First operand = condition mask
         let targetAddress = 0;
 
         //Calc target address (base reg + displacement)
@@ -319,11 +336,14 @@ export function execute(machine: IMachineState): boolean {
             targetAddress = op2.displacement || 0;
         }
 
-        //check if branch condition is met 
-        let shouldBranch = (conditionMask & (1 << (3 - machine.conditionCode))) !== 0;  // Changed === to !==
-        if (shouldBranch) {
-            //Branch: set psw to target address
-            machine.psw = targetAddress;
+        //check if branch condition is met
+        if (maskSelectsConditionCode(mask, machine.conditionCode)) {
+            // A real address now, so it goes through the same resolution BR does. Previously this
+            // assigned targetAddress straight to psw as if it were an array index - which meant a
+            // label operand (carrying no address at all back then) silently branched to
+            // instruction 0 instead of the label, so `BC 8,SOMELABEL` never actually worked.
+            machine.psw = resolveBranchTarget(machine, targetAddress);
+            machine.didJump = true;
         } else {
             //No branch: continue to next instruction
         }
@@ -410,24 +430,15 @@ export function execute(machine: IMachineState): boolean {
         machine.registers[op1.baseReg] = alu.doOperation(ALUOp.OR, R1, R2);
 
     } else if (instr === "BAL") {
-        // Save return address in R1 (R1 = address of next instruction)
-        machine.registers[op1.baseReg] = BigInt(machine.psw + 1);
+        // Save the real return address, same as BALR/BASR above.
+        machine.registers[op1.baseReg] = BigInt(returnAddress(machine));
 
-        // Calculate branch target (current PSW + displacement)
-        let displacement = op2.displacement || 0;
-        let targetAddress = machine.psw + displacement;
-
-        // Validate target address
-        if (targetAddress < 0 || targetAddress >= machine.parsedCode.length) {
-            throw new Error(`BAL: Invalid target address ${targetAddress}`);
-        }
-
-        // Debug output
-        console.log(`BAL: Saving return PSW ${machine.psw + 1} in R${op1.baseReg}, ` +
-            `branching to ${targetAddress} (displacement: ${displacement})`);
-
-        // Set PSW to target address
-        machine.psw = targetAddress;
+        // op2 is a normal base-displacement address operand, so its effective address IS the
+        // branch target - it used to be added to psw (an array index) as though the operand were a
+        // relative offset, which made a label operand branch to whatever index its displacement
+        // happened to equal rather than to the label.
+        machine.psw = resolveBranchTarget(machine, baseDisplacement(machine, op2));
+        machine.didJump = true;
 
     } else if (instr === "CLC") {
         // Calculate addresses (base + displacement for both operands)
@@ -449,22 +460,21 @@ export function execute(machine: IMachineState): boolean {
         machine.conditionCode = cc;
 
     } else if (instr === "BCR") {
-        const mask = op1.immediate & 0xF; // 4-bit mask
+        const mask = conditionMask(op1); // 4-bit mask
         const targetRegister = op2.baseReg;
         const targetAddress = machine.registers[targetRegister];
 
         // Check if current CC matches mask (bitwise AND)
-        const shouldBranch = (mask & (1 << machine.conditionCode)) !== 0;
-
-        // Debug output
-        console.log(`BCR: CC=${machine.conditionCode}, Mask=${mask.toString(2).padStart(4, '0')}, ` +
-            `TargetReg=R${targetRegister}(${targetAddress}), Branch=${shouldBranch}`);
+        const shouldBranch = maskSelectsConditionCode(mask, machine.conditionCode)
+            // Per the architecture, R0 as the branch register means "never branch" whatever the
+            // mask says - the same rule BASR/BALR/BCTR follow for their own target register.
+            && targetRegister !== 'R0';
 
         if (shouldBranch) {
-            if (targetAddress < 0 || targetAddress >= machine.parsedCode.length) {
-                throw new Error(`BCR: Invalid target address ${targetAddress}`);
-            }
-            machine.psw = Number(targetAddress);
+            // Register holds a real instruction address - resolveBranchTarget validates it (and
+            // raises S0C1 if it names nothing), replacing the old psw-index bounds check.
+            machine.psw = resolveBranchTarget(machine, Number(targetAddress));
+            machine.didJump = true;
         }
 
     } else if (instr === "SLR") {
@@ -487,8 +497,12 @@ export function execute(machine: IMachineState): boolean {
 
         // Check if count register is not zero
         if (count !== 0n) {
-            // Branch: set PSW to the address in the branch register
-            machine.psw = Number(machine.registers[branchReg]);
+            // Branch to the real instruction address the branch register holds. Per the real
+            // architecture, R0 as the branch register means "don't branch" regardless of the count.
+            if (branchReg !== 'R0') {
+                machine.psw = resolveBranchTarget(machine, Number(machine.registers[branchReg]));
+                machine.didJump = true;
+            }
         }
 
     } else if (instr === "CLR") {
@@ -497,22 +511,27 @@ export function execute(machine: IMachineState): boolean {
         let secondValue = machine.registers[op2.baseReg];
         alu.doOperation(ALUOp.CMP, firstValue, secondValue, {signed: false});
 
-    } else if (instr === "BASR") {
-        // BASR R1,R2
-        // Stores return address in R1 and branches to address in R2
+    } else if (instr === "BASR" || instr === "BALR") {
+        // BASR/BALR R1,R2 - stores the return address in R1, then branches to the address in R2.
+        // This interpreter doesn't model the one real difference between them (BASR sets the new
+        // instruction address's high-order addressing-mode bit from AMODE; BALR doesn't touch
+        // it) - both behave identically here.
 
-        // 1. Save return address (current PSW + 1) in first operand register - always encoded as
-        // a fully-qualified CSECT address (see IMachineState.csectAddressFor), not just a plain
-        // psw index, so a later `BR` back to it correctly returns here even if THIS call turns
-        // out to branch across CSECTs. Works identically for an ordinary same-CSECT BASR too -
-        // resolveBranchTarget treats a same-CSECT address as a no-op switch either way.
-        const returnAddress = csectAddressFor(machine.activeCsectIndex) + machine.psw + 1;
-        machine.registers[op1.baseReg] = BigInt(returnAddress);
+        // 1. Save the return address - the real byte address of the next instruction, exactly what
+        // a real machine's link register holds. A later `BR` back through it resolves by address,
+        // so it returns here correctly whether or not this call crossed into another CSECT.
+        machine.registers[op1.baseReg] = BigInt(returnAddress(machine));
 
-        // 2. Get branch target from second operand register, resolve + branch (handles both an
-        // ordinary same-CSECT psw index and a cross-CSECT address - see resolveBranchTarget)
-        machine.psw = resolveBranchTarget(machine, Number(machine.registers[op2.baseReg]));
-        machine.didJump = true;
+        // 2. Branch to the address in the second operand register - EXCEPT when R2 names general
+        // register 0 specifically (by register NUMBER, not whatever value R0 happens to hold, per
+        // the real architecture's own special case). That's the standard idiom for establishing a
+        // base register without actually jumping anywhere (`BALR 12,0`) - without this check, R0
+        // holding its default value of 0 would resolve to psw index 0 and wrongly jump straight
+        // back to the very first instruction instead of just falling through to the next one.
+        if (op2.baseReg !== 'R0') {
+            machine.psw = resolveBranchTarget(machine, Number(machine.registers[op2.baseReg]));
+            machine.didJump = true;
+        }
 
         // Optional: Handle special string if needed for debugging
         if (op1.constStr) {
@@ -762,9 +781,14 @@ function reestablishCsectAddressing(machine: IMachineState, csectIndex: number) 
     const moduleLines = machine.moduleText.split("\n");
     const preCodeLines = moduleLines.slice(0, target.csectStartLine);
     const codeSegmentLines = moduleLines.slice(target.csectStartLine, target.csectEndLine);
-    const csectAddresses = new Map(machine.csects.map((c, i) => [c.name, csectAddressFor(i)]));
+    const csectAddresses = new Map(machine.csects.map(c => [c.name, c.loadAddress]));
     try {
-        csectParser(preCodeLines, codeSegmentLines, machine, csectAddresses);
+        // Re-derives the layout rather than caching it - it's a cheap single scan, and re-running
+        // it here keeps this path from needing its own copy of every CSECT's first-pass result.
+        // loadAddress is the one thing that must NOT be recomputed: re-allocating would hand back
+        // a different block and orphan everything already written into this CSECT's storage.
+        const layout = computeCsectLayout(codeSegmentLines);
+        csectParser(preCodeLines, codeSegmentLines, machine, csectAddresses, layout, target.loadAddress);
     } catch (e) {
         vscode.window.showErrorMessage((e as Error).message);
     }
@@ -787,21 +811,31 @@ function switchActiveCsect(machine: IMachineState, csectIndex: number, reestabli
     }
 }
 
-// Resolves a BR/BASR register value to the psw index it should actually branch to. Real HLASM
-// CSECTs get real, contiguous load addresses at link-edit time, so a register loaded from another
-// CSECT's own name (see CsectParser's csectAddresses) can be branched through to transfer control
-// there directly - this interpreter has no such unified address space (psw is just an index into
-// whichever CSECT's own parsedCode is active), so a synthetic address (see IMachineState's
-// csectAddressFor/decodeCsectAddress) stands in for it instead. A value below CSECT_CODE_BASE is
-// just an ordinary same-CSECT psw index, exactly as before cross-CSECT branching existed.
-function resolveBranchTarget(machine: IMachineState, rawValue: number): number {
-    const decoded = decodeCsectAddress(rawValue);
-    if (decoded === null) return rawValue;
-    if (!machine.csects[decoded.csectIndex]) {
-        throw new Error(`ABEND S0C1. Branch to a CSECT that isn't currently loaded (not part of the current selection).`);
+// Resolves a branch target ADDRESS (whatever a register or a resolved symbol actually holds) to
+// the psw index execution should continue at. Every code address in this interpreter is a real
+// byte address now - a CSECT's own load address plus the offset its location counter assigned the
+// instruction - so this is a genuine address lookup, exactly like the hardware loading a new
+// instruction address into the PSW, rather than the synthetic index encoding it replaced.
+function resolveBranchTarget(machine: IMachineState, address: number): number {
+    // The program's entry linkage left this in R14: branching through it returns to the caller,
+    // which for this interpreter means the program is finished. Reported as "one past the last
+    // instruction" so execute()'s own end-of-code handling takes it from here.
+    if (address === RETURN_TO_CALLER_ADDRESS) return machine.parsedCode.length;
+
+    const target = resolveCodeAddress(machine, address);
+    if (target === null) {
+        throw new Error(`ABEND S0C1. Branch to an invalid instruction address.`, {
+            cause: `0x'${(address >>> 0).toString(16).toUpperCase()}' isn't the address of any instruction in a loaded CSECT.`,
+        });
     }
-    switchActiveCsect(machine, decoded.csectIndex, true);
-    return decoded.offset;
+    switchActiveCsect(machine, target.csectIndex, true);
+    return target.pswIndex;
+}
+
+// The real byte address of the instruction psw+1 would run next, for the BAL/BALR/BAS/BASR family
+// to save as their return address - the same value a real machine puts in the link register.
+function returnAddress(machine: IMachineState): number {
+    return instructionAddress(machine, machine.activeCsectIndex, machine.psw + 1) ?? RETURN_TO_CALLER_ADDRESS;
 }
 
 function jump(machine: IMachineState): void {

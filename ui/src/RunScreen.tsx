@@ -2,7 +2,7 @@ import { ChangeEvent, Fragment, PointerEvent as ReactPointerEvent, ReactNode, Re
 import useMachineStore from './MachineStore';
 import useBreakpointStore from './BreakpointStore';
 import useThemeStore, { getContrastColor, darkenHex } from './ThemeStore';
-import { RegisterName } from '../../src/IMachineState';
+import IMachineState, { RegisterName } from '../../src/IMachineState';
 import { DSinterface } from '../../src/ParserInterfaces';
 import Memory from '../../src/Memory';
 import { asciiToEbcdic, ebcdicToAscii } from '../../src/Ebcdic';
@@ -538,7 +538,14 @@ function fuzzyMatches(query: string, text: string): boolean {
 function CodePanel() {
     const { machine, switchCsect } = useMachineStore();
     const { accentColor, accentTextColor } = useThemeStore();
-    const [tab, setTab] = useState<'CODE' | 'WTO'>('CODE');
+    const [tab, setTab] = useState<'CODE' | 'WTO' | 'OBJECT'>('CODE');
+    // Which CSECT the Object tab is LOOKING at - deliberately its own state, not
+    // machine.activeCsectIndex, so inspecting another section's layout never disturbs which one is
+    // being executed. Seeded from the active CSECT so it opens on whatever is running.
+    const [objectCsectIndex, setObjectCsectIndex] = useState(machine.activeCsectIndex);
+    useEffect(() => {
+        setObjectCsectIndex(machine.activeCsectIndex);
+    }, [machine.activeCsectIndex, machine.loadCount]);
 
     // A fresh "Load Assembly Code" (or Clear) reinitializes most of the machine but has no way to
     // reach into this component's own tab state - without this, loading new code while WTO
@@ -662,9 +669,13 @@ function CodePanel() {
         <PanelFrame>
             <PanelHeader>
                 <TabButton label="Code" active={tab === 'CODE'} onClick={() => setTab('CODE')}/>
+                <TabButton label="Object" active={tab === 'OBJECT'} onClick={() => setTab('OBJECT')}/>
                 <TabButton label="WTO" active={tab === 'WTO'} onClick={() => setTab('WTO')} dot={hasNewWto}/>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginLeft: 'auto' }}>
-                    {machine.csects.length > 0 && (
+                    {/* The Object tab carries its own CSECT selector (for VIEWING a section), so
+                        this one - which changes what actually EXECUTES - is hidden there rather
+                        than sitting next to it inviting the two to be confused. */}
+                    {machine.csects.length > 0 && tab !== 'OBJECT' && (
                         <>
                             <span style={{ color: DIM, fontSize: 11, fontFamily: UI_FONT, textTransform: 'uppercase' }}>CSECT:</span>
                             <select
@@ -735,7 +746,9 @@ function CodePanel() {
                             </div>
                         )
                         : <EmptyState text="No code loaded"/>)
-                    : <pre style={{ margin: 0, color: 'white', fontFamily: MONO, fontSize: 12, whiteSpace: 'pre-wrap' }}>{machine.wto || ''}</pre>
+                    : tab === 'OBJECT'
+                        ? <ObjectView machine={machine} csectIndex={objectCsectIndex} onSelectCsect={setObjectCsectIndex}/>
+                        : <pre style={{ margin: 0, color: 'white', fontFamily: MONO, fontSize: 12, whiteSpace: 'pre-wrap' }}>{machine.wto || ''}</pre>
                 }
             </PanelBody>
             <PanelFooter>
@@ -946,6 +959,183 @@ function CodeLineRow(props: { lineNum: number, text: string, active: boolean, hi
                         {piece.text}
                     </span>
                 ))}
+            </div>
+        </div>
+    );
+}
+
+// How many of a row's bytes the Object tab prints before eliding the rest. Set to the length of the
+// LONGEST real instruction (SS-format, 6 bytes) so the column ends up exactly as wide as the
+// instructions that make up nearly every row - a character literal or a save area would otherwise
+// stretch it to several times that width for a handful of rows. The Len column always states the
+// true size, and the full byte string is on the cell's tooltip, so nothing is actually lost.
+const OBJECT_BYTES_SHOWN = 6;
+
+// One row of the Object tab: a contiguous run of bytes in a CSECT's block, plus what declared it.
+interface ObjectRow {
+    offset: number;
+    length: number;
+    /** Statement text for an instruction, field name for storage, or the literal as written. */
+    label: string;
+    kind: 'instruction' | 'storage' | 'literal';
+}
+
+// Lays out one CSECT's own memory block the way an assembler listing does: every statement against
+// the real address it was loaded at, and - for anything that actually holds data - the bytes now
+// sitting there. Read-only, and driven by its own CSECT selection so inspecting a section never
+// changes which one is executing.
+function ObjectView(props: { machine: IMachineState, csectIndex: number, onSelectCsect: (index: number) => void }) {
+    const { machine } = props;
+    const { accentColor } = useThemeStore();
+    const rootRef = useRef<HTMLDivElement>(null);
+    const queuedRowRef = useRef<HTMLTableRowElement>(null);
+
+    const viewedIndex = Math.min(props.csectIndex, Math.max(0, machine.csects.length - 1));
+    const csect = machine.csects[viewedIndex];
+
+    // Byte offset of the instruction queued to run next, or null when there isn't one to point at.
+    // Only meaningful while viewing the CSECT that's actually executing - another section has no
+    // "next instruction" of its own. DS/DC entries are skipped for the same reason the footer skips
+    // them: they generate no code, execute() steps straight through them, and they aren't even rows
+    // in this table - so the highlight has to land on the next statement that really runs.
+    let queuedOffset: number | null = null;
+    if (csect && viewedIndex === machine.activeCsectIndex) {
+        for (let i = machine.psw; i < machine.parsedCode.length; i++) {
+            const op = machine.parsedCode[i].codeLine.operation;
+            if (op === 'DS' || op === 'DC') continue;
+            queuedOffset = machine.parsedCode[i].offset;
+            break;
+        }
+    }
+
+    // Keeps the queued row in view as execution moves, matching the Code tab. Scrolls only the
+    // panel's own scrolling container (this view's direct parent) rather than using
+    // scrollIntoView, which walks the whole ancestor chain and nudges the webview a pixel.
+    useEffect(() => {
+        const row = queuedRowRef.current;
+        const container = rootRef.current?.parentElement;
+        if (!row || !container) return;
+        const rowRect = row.getBoundingClientRect();
+        const containerRect = container.getBoundingClientRect();
+        const rowTop = rowRect.top - containerRect.top + container.scrollTop;
+        container.scrollTop = rowTop - (container.clientHeight - rowRect.height) / 2;
+    }, [queuedOffset, viewedIndex]);
+
+    if (machine.csects.length === 0 || !csect) return <EmptyState text="No code loaded"/>;
+
+    // The highlighted row's background IS the accent color, so its text has to pick whichever of
+    // black/white actually reads against it - same rule CodeLineRow follows.
+    const highlightTextColor = getContrastColor(accentColor);
+
+    // The block allocateMemory handed this CSECT - its base address IS the block key (see
+    // Memory.decompose), so the bytes are indexed straight by CSECT-relative offset.
+    const blockBytes: number[] = (machine.memory.memory as Record<number, number[]>)[csect.loadAddress] ?? [];
+
+    const rows: ObjectRow[] = [
+        // DS/DC statements are skipped here because they reappear below as storage rows, which
+        // carry the field's real name and reserved length rather than the zero-length placeholder
+        // their parsedCode entry holds - listing both showed every declaration twice.
+        ...csect.parsedCode.filter(instr => instr.codeLine.operation !== 'DS' && instr.codeLine.operation !== 'DC').map((instr): ObjectRow => ({
+            offset: instr.offset,
+            length: instr.bytelength,
+            label: stripInlineComment(instr.codeLine.rawCode ?? '') || instr.spec.mnemonic,
+            kind: 'instruction',
+        })),
+        ...csect.selfStorageFields.map((field): ObjectRow => ({
+            offset: field.offset,
+            length: field.bytelength,
+            label: `${field.Name}  ${field.DStype}${field.multiplier > 1 ? ` x${field.multiplier}` : ''}`,
+            kind: 'storage',
+        })),
+        ...csect.literals.map((literal): ObjectRow => ({
+            offset: literal.offset,
+            length: literal.bytelength,
+            label: literal.text,
+            kind: 'literal',
+        })),
+    ].sort((a, b) => a.offset - b.offset || a.length - b.length);
+
+    const hexAddr = (value: number) => value.toString(16).toUpperCase().padStart(8, '0');
+    const KIND_COLOR: Record<ObjectRow['kind'], string> = {
+        instruction: SYNTAX_INSTRUCTION_COLOR,
+        storage: SYNTAX_LABEL_COLOR,
+        literal: SYNTAX_STRING_COLOR,
+    };
+
+    return (
+        <div ref={rootRef}>
+            <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 10, marginBottom: 8 }}>
+                <span style={{ color: DIM, fontSize: 11, fontFamily: UI_FONT, textTransform: 'uppercase' }}>CSECT:</span>
+                <select
+                    value={viewedIndex}
+                    onChange={(evt) => props.onSelectCsect(Number(evt.target.value))}
+                    style={{ background: PANEL_BG, color: 'white', border: BORDER, fontSize: 11, fontFamily: MONO }}
+                >
+                    {machine.csects.map((section, i) => (
+                        <option key={i} value={i}>{section.name || `CSECT ${i + 1}`}</option>
+                    ))}
+                </select>
+                <span style={{ color: DIM, fontSize: 11, fontFamily: MONO }}>
+                    loaded at 0x{hexAddr(csect.loadAddress)} &nbsp;·&nbsp; code {csect.codeLength}B &nbsp;·&nbsp; total {csect.totalLength}B
+                </span>
+            </div>
+
+            <table style={{ borderCollapse: 'collapse', minWidth: '100%' }}>
+                <tbody>
+                    <tr>
+                        {['Loc', 'Address', 'Len', 'Bytes', 'Statement'].map(heading => (
+                            <th key={heading} style={{ textAlign: 'left', color: 'white', fontFamily: UI_FONT, fontSize: 11, fontWeight: 700, padding: '3px 8px', background: TABLE_HEADER_BG, border: BORDER, whiteSpace: 'nowrap' }}>
+                                {heading}
+                            </th>
+                        ))}
+                    </tr>
+                    {rows.map((row, i) => {
+                        const bytes = blockBytes.slice(row.offset, row.offset + row.length);
+                        const shown = bytes.slice(0, OBJECT_BYTES_SHOWN);
+                        const allBytes = bytes.map(b => b.toString(16).toUpperCase().padStart(2, '0')).join(' ');
+                        // The statement about to execute, marked the same way the Code tab marks it.
+                        // Matched on the instruction rows only, so a storage field or pooled literal
+                        // that happens to share the offset can't be mistaken for it.
+                        const isQueued = row.kind === 'instruction' && row.offset === queuedOffset;
+                        // On the accent background every column has to switch to the contrasting
+                        // colour, or the dimmer ones (Loc, Len) become unreadable.
+                        const cell = (color: string) => ({
+                            color: isQueued ? highlightTextColor : color,
+                            fontFamily: MONO, fontSize: 11, padding: '2px 8px', border: BORDER,
+                        });
+                        return (
+                            <tr key={i} ref={isQueued ? queuedRowRef : undefined} style={{ background: isQueued ? accentColor : undefined }}>
+                                <td style={{ ...cell(DIM), whiteSpace: 'nowrap' }}>
+                                    {row.offset.toString(16).toUpperCase().padStart(6, '0')}
+                                </td>
+                                <td style={{ ...cell(TEXT), whiteSpace: 'nowrap' }}>
+                                    0x{hexAddr(csect.loadAddress + row.offset)}
+                                </td>
+                                <td style={{ ...cell(DIM), whiteSpace: 'nowrap', textAlign: 'right' }}>
+                                    {row.length}
+                                </td>
+                                {/* Elided rows carry their whole byte string as a tooltip, so a long
+                                    literal or save area is still fully inspectable on hover. */}
+                                <td
+                                    title={bytes.length > shown.length ? allBytes : undefined}
+                                    style={{ ...cell(bytes.some(b => b !== 0) ? accentColor : DIM), whiteSpace: 'nowrap' }}
+                                >
+                                    {row.length === 0 ? '—' : shown.map(b => b.toString(16).toUpperCase().padStart(2, '0')).join(' ') + (bytes.length > shown.length ? ' …' : '')}
+                                </td>
+                                <td style={{ ...cell(KIND_COLOR[row.kind]), whiteSpace: 'pre' }}>
+                                    {row.label}
+                                </td>
+                            </tr>
+                        );
+                    })}
+                </tbody>
+            </table>
+
+            {/* Explain the cases that legitimately show zeros, so they don't read as a bug. */}
+            <div style={{ color: DIM, fontSize: 10, fontFamily: UI_FONT, marginTop: 8, lineHeight: 1.5 }}>
+                Object code is assembled from each statement's resolved base/displacement fields.
+                Macros (WTO, STORAGE) show only the SVC they reduce to, not their parameter-list
+                expansion; uninitialised storage reads as zero.
             </div>
         </div>
     );
@@ -1459,7 +1649,11 @@ function MemoryPanel(props: { onHeaderMinWidthChange?: (width: number) => void }
     const { machine, changedAddresses, changeSource } = useMachineStore();
     const { accentColor } = useThemeStore();
     const memory = machine.memory.memory;
-    const addresses = Object.keys(memory);
+    // Each CSECT's own block (its code plus its declared storage and literal pool) is presented by
+    // the Code panel's Object tab instead, laid out statement by statement - showing it here too,
+    // as an unexplained hex block among the DSECTs, was more confusing than useful.
+    const csectBlockAddresses = new Set(machine.csects.map(csect => csect.loadAddress));
+    const addresses = Object.keys(memory).filter(addr => !csectBlockAddresses.has(Number(addr)));
     const [page, setPage] = useState<string>('');
     const [mode, setMode] = useState<ByteMode>('hex');
     const containerRef = useRef<HTMLDivElement>(null);
@@ -1550,7 +1744,10 @@ function MemoryPanel(props: { onHeaderMinWidthChange?: (width: number) => void }
             <PanelLabel text="Memory"/>
             {addresses.length > 0 && (
                 <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                    <span style={{ color: DIM, fontSize: 11, fontFamily: UI_FONT, textTransform: 'uppercase' }}>DSECT:</span>
+                    {/* "BLOCK" rather than "DSECT" because the list isn't only DSECTs - the
+                        interpreter-provided register save area is in here too. Each CSECT's own
+                        block lives in the Code panel's Object tab instead. */}
+                    <span style={{ color: DIM, fontSize: 11, fontFamily: UI_FONT, textTransform: 'uppercase' }}>BLOCK:</span>
                     <select
                         value={activePage}
                         onChange={(evt) => setPage(evt.target.value)}
