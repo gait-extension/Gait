@@ -8,11 +8,9 @@ export function dsect_parser(dsectLine: string, offsetCounter: number): DSinterf
     //Split up dsectline into tokens (based on spaces)
     // Third token is optional - a directive with no operand at all (e.g. a bare `CSECT`) would
     // otherwise fail to match this regex entirely, same issue fixed in AsmViewProvider's copy of
-    // this same tokenizing pattern. The third token captures the REST of the line (not just the
-    // next whitespace-delimited word) so a quoted literal containing embedded spaces (e.g.
-    // `CL8'        '` or `CL32' '`, both common DC filler values) doesn't get truncated at its
-    // first internal space - every type-detection regex below only looks for a leading substring
-    // anyway, so the extra trailing text (quoted value, or even a trailing comment) is harmless.
+    // this same tokenizing pattern. The third token captures the REST of the line so a quoted value
+    // with embedded spaces (`CL8'        '`) isn't truncated at its first internal space - the
+    // type-detection regexes below only read a leading substring, so trailing text is harmless.
     let temptokens = dsectLine.match(/^(\S+)?\s+(\S+)(?:\s+(.+))?/) || [];
     let tokens = temptokens.splice(1);
 
@@ -35,13 +33,10 @@ export function dsect_parser(dsectLine: string, offsetCounter: number): DSinterf
     else if(tokens[1] === "DS"){
         //list of datatypes to support for demo:
 
-        // Anchored at the start, with a boundary (quote, whitespace, or end-of-string) required
-        // right after the type letter - a plain `.includes(...)` search over the whole operand
-        // would also match that same letter buried in a trailing comment (e.g. `DS 0C EXIT DATA`
-        // has no real D-type spec, but its own comment's "DATA" contains a "D") or, for a type
-        // with no digit suffix (H/F/D), in unrelated later text generally. The quote alternative
-        // covers this project's own non-standard `DS F'0'`-style usage (real DS never specifies
-        // a value - only DC does - but this codebase's demo files do it anyway).
+        // Anchored at the start, with a boundary (quote, whitespace, end-of-string) after the type
+        // letter. A plain `.includes(...)` would also match that letter inside a trailing comment -
+        // `DS 0C EXIT DATA` has no D-type spec, but "DATA" contains a "D". The quote alternative
+        // covers this project's non-standard `DS F'0'` usage (only DC takes a value in real HLASM).
         //case for CharacterLength:
         if(/^\d*CL\d+/.test(tokens[2] ?? '')){
             let CLtokens = tokens[2].match(/(\d+)?CL(\d+)/) || [];
@@ -146,8 +141,7 @@ export function dsect_parser(dsectLine: string, offsetCounter: number): DSinterf
                 DStype: 'Double',
                 multiplier: Number(Dtokens[1]),
                 offset: offsetCounter,
-                // A doubleword is 8 bytes, not 4 - a mismatched multiplier here previously threw
-                // off the offset of every field declared after a `DS D`.
+                // A doubleword is 8 bytes, not 4 - this shifts every field declared after a `DS D`.
                 bytelength: (8 * Number(Dtokens[1])),
                 isDC: false
             };
@@ -162,10 +156,9 @@ export function dsect_parser(dsectLine: string, offsetCounter: number): DSinterf
                 Name: tokens[0] || '',
                 DStype: 'Unsupported',
                 multiplier: 0,
-                // Still occupies its own position in the layout (e.g. `EXDATA DS 0C` is a
-                // real HLASM idiom marking "the current location" with a zero-length field) -
-                // offset needs to be the running counter, not a hardcoded 0, or the label
-                // resolves to the wrong address once something actually reads/writes through it.
+                // Still occupies its position: `EXDATA DS 0C` is HLASM's idiom for marking the
+                // current location, so offset must be the running counter, not 0, or the label
+                // resolves to the wrong address.
                 offset: offsetCounter,
                 bytelength: 0,
                 isDC: false
@@ -175,14 +168,11 @@ export function dsect_parser(dsectLine: string, offsetCounter: number): DSinterf
         }
     }
 
-    //case for DC (defined constant) - same length/type rules as DS above, plus the two forms
-    //only DC actually uses: a bare `C'...'`/`X'...'` literal with no explicit length, where the
-    //field's length comes from how much is inside the quotes rather than a declared L-spec.
+    //case for DC - same length/type rules as DS, plus the two forms only DC uses: a bare
+    //`C'...'`/`X'...'` with no explicit length, sized by what's inside the quotes.
     else if(tokens[1] === "DC"){
-        // Anchored at the start (unlike DS's own checks above) - a DC's quoted literal content
-        // can be arbitrary text (e.g. `C'ABCDEFGH...'` legitimately contains an "H"), so a plain
-        // `.includes(...)` search over the whole operand would false-match the type letter
-        // buried inside someone's actual string value instead of the length spec in front of it.
+        // Anchored at the start: a DC's quoted content is arbitrary text (`C'ABCDEFGH...'` contains
+        // an "H"), so `.includes(...)` would match a type letter inside the value itself.
         //explicit character length, e.g. `CL8'OP      '`
         if(/^\d*CL\d+/.test(tokens[2] ?? '')){
             let CLtokens = tokens[2].match(/(\d+)?CL(\d+)/) || [];
@@ -200,8 +190,8 @@ export function dsect_parser(dsectLine: string, offsetCounter: number): DSinterf
             };
             return DSobj;
         }
-        //explicit hex length, e.g. `XL64'00'` - the quoted digits don't need to fill the whole
-        //declared length (real HLASM pads/truncates); only the length spec matters for layout.
+        //explicit hex length, e.g. `XL64'00'` - HLASM pads/truncates the digits, so only the
+        //length spec matters for layout.
         else if(/^\d*XL\d+/.test(tokens[2] ?? '')){
             let XLtokens = tokens[2].match(/(\d+)?XL(\d+)/) || [];
             if (Number.isNaN(Number(XLtokens[1]))){
@@ -283,8 +273,7 @@ export function dsect_parser(dsectLine: string, offsetCounter: number): DSinterf
             };
             return DSobj;
         }
-        //bare character constant with no explicit length, e.g. `C'ABCDEF...'` - the field's
-        //length is however many characters are between the quotes.
+        //bare character constant, e.g. `C'ABCDEF...'` - length is the character count.
         else if(/^\d*C['"]/.test(tokens[2] ?? '')){
             let content = tokens[2].match(/^\d*C['"]([^'"]*)['"]/) || [];
             let strLen = (content[1] ?? '').length;
@@ -316,8 +305,7 @@ export function dsect_parser(dsectLine: string, offsetCounter: number): DSinterf
             return DSobj;
         }
         else{
-            //case for DC types that are not yet supported - still occupies its own position
-            //(offset), even though its layout/value isn't modeled yet.
+            //case for unsupported DC types - still occupies its position, layout unmodelled.
             let DSobj: DSinterface = {
                 Name: tokens[0] || '',
                 DStype: 'Unsupported',

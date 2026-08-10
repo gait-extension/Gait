@@ -2,9 +2,8 @@ import { ChangeEvent, ClipboardEvent, DragEvent, ReactNode, useEffect, useRef, u
 import useThemeStore, { getContrastColor } from './ThemeStore';
 import { PANEL_BG, BORDER, DIM, TEXT, UI_FONT } from './uiConstants';
 
-// TODO: swap for the real alias once you have one set up - deliberately not your real address,
-// since anything baked into a published extension's bundled JS is effectively public and
-// harvestable by anyone who installs it.
+// TODO: swap for a real alias - anything baked into a published extension's bundled JS is
+// effectively public and harvestable.
 const FEEDBACK_EMAIL = 'richard.consiglio@21cs.com';
 
 type FeedbackType = 'bug' | 'feature';
@@ -14,10 +13,8 @@ interface AttachedImage {
     dataUrl: string;
 }
 
-// Entirely self-contained - no extension-host involvement at all. Opening a mailto: link and
-// copying an image to the system clipboard are both plain browser APIs VS Code's webview already
-// allows (an external-link navigation like mailto: gets handed off to the OS's default handler);
-// nothing here has anything to do with the assembly interpreter itself.
+// Entirely self-contained - no extension-host involvement. Opening a mailto: link and copying an
+// image to the clipboard are both browser APIs the webview already allows.
 export default function FeedbackButton() {
     const [open, setOpen] = useState(false);
     return (
@@ -28,10 +25,9 @@ export default function FeedbackButton() {
     );
 }
 
-// Matches RunScreen's own ToolbarButton styling (not imported directly - that would create a
-// circular import, since RunScreen renders FeedbackButton itself) so it sits alongside
-// Run/Step/Clear/etc. in the toolbar - deliberately a bit grayer than those (a dimmer icon color,
-// same background/border) so it reads as secondary/utility rather than a core run control.
+// Matches RunScreen's ToolbarButton styling, reimplemented rather than imported (RunScreen renders
+// FeedbackButton, so importing would be circular). Deliberately grayer than the run controls so it
+// reads as secondary.
 function FeedbackTriggerButton(props: { onClick: () => void }) {
     return (
         <button
@@ -57,11 +53,9 @@ function FeedbackTriggerButton(props: { onClick: () => void }) {
 
 function FeedbackIcon() {
     return (
-        // Matching TrashIcon/QuestionMarkIcon's own width/height attribute (11) isn't actually
-        // enough - this icon's drawn shape (antennae to leg-tips) only spans about 10.5 of its
-        // 16-unit viewBox, versus TrashIcon's ~12 and StepIcon's ~14, so at the same declared size
-        // it visually reads shorter. Sized up to 13 so its RENDERED ink height (~8.5px) actually
-        // matches theirs (~8.25-8.75px), not just the raw attribute number.
+        // Sized above TrashIcon/QuestionMarkIcon's declared 11 because this shape only spans ~10.5
+        // of its 16-unit viewBox (vs their ~12-14), so it reads shorter at the same size. 13 makes
+        // the RENDERED ink height match theirs.
         <svg width="13" height="16" viewBox="0 0 16 16" fill="none">
             <path d="M6 2.5 L8 5 L10 2.5" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" strokeLinejoin="round"/>
             <rect x="5" y="5" width="6" height="8" rx="3" stroke="currentColor" strokeWidth="1.3"/>
@@ -75,11 +69,8 @@ function FeedbackIcon() {
     );
 }
 
-// mailto: links have no mechanism to attach a file at all (true of every mail client, not a VS
-// Code limitation) - so an attached image can't be included in the email automatically. Instead,
-// each one gets its own "Copy" button in the confirmation step below, so the user can paste it
-// (Ctrl+V) into the message body themselves, the same way it likely got INTO this form in the
-// first place.
+// mailto: has no mechanism to attach a file (true of every mail client), so images can't be
+// included automatically. Each gets a "Copy" button below instead, to paste into the message body.
 async function copyImageToClipboard(image: AttachedImage): Promise<void> {
     const blob = await (await fetch(image.dataUrl)).blob();
     await navigator.clipboard.write([new ClipboardItem({ [blob.type]: blob })]);
@@ -154,11 +145,9 @@ function FeedbackModal(props: { onClose: () => void }) {
     };
 
     const canSubmit = feedbackType !== null && title.trim().length > 0 && description.trim().length > 0;
-    // window.open()/location navigation doesn't reach an OS handler from inside a webview - it's
-    // rendered in a sandboxed iframe that blocks script-triggered navigation/popups outright. A
-    // real <a href="mailto:..."> click is what VS Code's webview host actually intercepts and
-    // hands off to the OS's default mail client (with a trust prompt the first time) - so Send
-    // below is a genuine link, not a button with a click handler that tries to navigate itself.
+    // window.open()/location navigation can't reach an OS handler from a webview - the sandboxed
+    // iframe blocks script-triggered navigation. A real <a href="mailto:..."> click IS intercepted
+    // by the webview host and handed to the OS mail client, so Send below is a genuine link.
     const mailtoUrl = canSubmit
         ? buildMailtoUrl({ name: name.trim(), email: email.trim(), feedbackType, title: title.trim(), description: description.trim(), imageCount: images.length })
         : undefined;

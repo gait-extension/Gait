@@ -539,9 +539,8 @@ function CodePanel() {
     const { machine, switchCsect } = useMachineStore();
     const { accentColor, accentTextColor } = useThemeStore();
     const [tab, setTab] = useState<'CODE' | 'WTO' | 'OBJECT'>('CODE');
-    // Which CSECT the Object tab is LOOKING at - deliberately its own state, not
-    // machine.activeCsectIndex, so inspecting another section's layout never disturbs which one is
-    // being executed. Seeded from the active CSECT so it opens on whatever is running.
+    // Which CSECT the Object tab is LOOKING at - its own state, not activeCsectIndex, so inspecting
+    // a section never disturbs which one executes. Seeded from the active one.
     const [objectCsectIndex, setObjectCsectIndex] = useState(machine.activeCsectIndex);
     useEffect(() => {
         setObjectCsectIndex(machine.activeCsectIndex);
@@ -616,19 +615,15 @@ function CodePanel() {
         searchMatchRowRef.current?.scrollIntoView({ block: 'center', inline: 'nearest' });
     }, [activeMatchLine]);
 
-    // If any line in the file reaches column 72 or 80 (the continuation/punch-card dividers -
-    // see CODE_DIVIDER_COLUMNS), every row pads out to show that divider too, not just whichever
-    // lines happen to be long enough to reach it on their own - otherwise the same column shows a
-    // divider on some rows and not others, reading as misaligned rather than "this row just
-    // doesn't reach that far".
+    // If ANY line reaches column 72 or 80 (the continuation/punch-card dividers), every row pads out
+    // to show that divider - otherwise the same column appears on some rows and not others, which
+    // reads as misalignment rather than "this row doesn't reach that far".
     const maxLineLength = moduleLines.reduce((max, line) => Math.max(max, line.length), 0);
     const minPadLength = Math.max(...CODE_DIVIDER_COLUMNS.filter(col => CODE_GUARANTEED_DIVIDER_COLUMNS.includes(col) || maxLineLength >= col));
 
-    // Every loaded CSECT's own active/displayed range, in absolute (whole-module) line numbers -
-    // shown in color; everything else (other CSECTs, DSECTs, comments outside any CSECT, or parts
-    // of a CSECT excluded by the editor selection) is grayed out, UNLESS execution has actually
-    // reached it (e.g. a subroutine reached by a branch out of the highlighted range) - once run,
-    // a line stays colored permanently to show it's part of the executed path.
+    // Each loaded CSECT's displayed range, in absolute line numbers, shown in color. Everything else
+    // is grayed out UNLESS execution reached it (e.g. a subroutine branched to from outside the
+    // range) - once run, a line stays colored to mark it part of the executed path.
     const activeRanges = machine.csects.map(csect => ({
         start: csect.hiStart,
         end: csect.hiStart + (csect.rawCode ? csect.rawCode.split('\n').length : 0),
@@ -672,9 +667,8 @@ function CodePanel() {
                 <TabButton label="Object" active={tab === 'OBJECT'} onClick={() => setTab('OBJECT')}/>
                 <TabButton label="WTO" active={tab === 'WTO'} onClick={() => setTab('WTO')} dot={hasNewWto}/>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginLeft: 'auto' }}>
-                    {/* The Object tab carries its own CSECT selector (for VIEWING a section), so
-                        this one - which changes what actually EXECUTES - is hidden there rather
-                        than sitting next to it inviting the two to be confused. */}
+                    {/* Hidden on the Object tab, which has its own selector for VIEWING a section -
+                        this one changes what EXECUTES, and two side by side invite confusion. */}
                     {machine.csects.length > 0 && tab !== 'OBJECT' && (
                         <>
                             <span style={{ color: DIM, fontSize: 11, fontFamily: UI_FONT, textTransform: 'uppercase' }}>CSECT:</span>
@@ -792,13 +786,10 @@ function tokenizeOperandSegment(segment: string): CodeToken[] {
     return tokens;
 }
 
-// Finds the first whitespace character that isn't inside a quoted literal (`'...'`) - marks
-// where the operand field ends and a free-text comment begins. Real fixed-format HLASM can't
-// have an unquoted space within the operand field at all, so ANY such whitespace (not just a
-// run of several) is the boundary - a quoted operand value can still contain its own spaces
-// (e.g. `CL8'OP      '`, `=C'Hello World!'`), which this skips right over. A doubled quote
-// (`''`, HLASM's escape for a literal quote inside a string) still ends up "inside" correctly
-// afterward: the first quote flips out, the second flips right back in.
+// First whitespace outside a quoted literal - where the operand field ends and a comment begins.
+// Fixed-format HLASM can't have an unquoted space in the operand field, so ANY such whitespace is
+// the boundary; quoted values keep their own spaces (`=C'Hello World!'`). A doubled quote (HLASM's
+// escape) still lands inside correctly: the first flips out, the second flips back in.
 function findUnquotedWhitespace(segment: string): number {
     let inQuote = false;
     for (let i = 0; i < segment.length; i++) {
@@ -856,10 +847,8 @@ function tokenizeCodeLine(text: string): CodeToken[] {
     return tokens;
 }
 
-// Strips whatever tokenizeCodeLine would gray out as a trailing comment (the free-text
-// description after the first 2+-space gap) from a raw source line - reuses that same tokenizer
-// rather than re-deriving the boundary, so the "Queued Instruction" footer always agrees with
-// what the Code panel itself displays as comment vs. real instruction text.
+// Strips what tokenizeCodeLine grays out as a trailing comment. Reuses that tokenizer rather than
+// re-deriving the boundary, so the "Queued Instruction" footer agrees with what the panel shows.
 function stripInlineComment(text: string): string {
     return tokenizeCodeLine(text)
         .filter(token => token.color !== SYNTAX_COMMENT_COLOR)
@@ -964,14 +953,12 @@ function CodeLineRow(props: { lineNum: number, text: string, active: boolean, hi
     );
 }
 
-// How many of a row's bytes the Object tab prints before eliding the rest. Set to the length of the
-// LONGEST real instruction (SS-format, 6 bytes) so the column ends up exactly as wide as the
-// instructions that make up nearly every row - a character literal or a save area would otherwise
-// stretch it to several times that width for a handful of rows. The Len column always states the
-// true size, and the full byte string is on the cell's tooltip, so nothing is actually lost.
+// Bytes the Object tab prints before eliding. Set to the LONGEST real instruction (SS, 6 bytes) so
+// the column is only as wide as the rows that dominate it - a character literal or save area would
+// otherwise stretch it several times over. Len gives the true size and the tooltip the full bytes.
 const OBJECT_BYTES_SHOWN = 6;
 
-// One row of the Object tab: a contiguous run of bytes in a CSECT's block, plus what declared it.
+// One Object-tab row: a run of bytes in a CSECT's block, plus what declared it.
 interface ObjectRow {
     offset: number;
     length: number;
@@ -980,10 +967,9 @@ interface ObjectRow {
     kind: 'instruction' | 'storage' | 'literal';
 }
 
-// Lays out one CSECT's own memory block the way an assembler listing does: every statement against
-// the real address it was loaded at, and - for anything that actually holds data - the bytes now
-// sitting there. Read-only, and driven by its own CSECT selection so inspecting a section never
-// changes which one is executing.
+// Lays out one CSECT's memory block like an assembler listing: every statement against the address
+// it loaded at, plus the bytes now sitting there. Read-only, with its own CSECT selection so
+// inspecting a section never changes which one is executing.
 function ObjectView(props: { machine: IMachineState, csectIndex: number, onSelectCsect: (index: number) => void }) {
     const { machine } = props;
     const { accentColor } = useThemeStore();
@@ -993,11 +979,10 @@ function ObjectView(props: { machine: IMachineState, csectIndex: number, onSelec
     const viewedIndex = Math.min(props.csectIndex, Math.max(0, machine.csects.length - 1));
     const csect = machine.csects[viewedIndex];
 
-    // Byte offset of the instruction queued to run next, or null when there isn't one to point at.
-    // Only meaningful while viewing the CSECT that's actually executing - another section has no
-    // "next instruction" of its own. DS/DC entries are skipped for the same reason the footer skips
-    // them: they generate no code, execute() steps straight through them, and they aren't even rows
-    // in this table - so the highlight has to land on the next statement that really runs.
+    // Offset of the instruction queued next, or null if there's none to point at. Only meaningful
+    // while viewing the executing CSECT. DS/DC are skipped for the same reason the footer skips
+    // them - they generate no code and aren't rows here, so the highlight lands on the next
+    // statement that really runs.
     let queuedOffset: number | null = null;
     if (csect && viewedIndex === machine.activeCsectIndex) {
         for (let i = machine.psw; i < machine.parsedCode.length; i++) {
@@ -1008,9 +993,8 @@ function ObjectView(props: { machine: IMachineState, csectIndex: number, onSelec
         }
     }
 
-    // Keeps the queued row in view as execution moves, matching the Code tab. Scrolls only the
-    // panel's own scrolling container (this view's direct parent) rather than using
-    // scrollIntoView, which walks the whole ancestor chain and nudges the webview a pixel.
+    // Keeps the queued row in view as execution moves, matching the Code tab. Scrolls only this
+    // view's own container, not via scrollIntoView (see MemoryPanel - it jitters the webview).
     useEffect(() => {
         const row = queuedRowRef.current;
         const container = rootRef.current?.parentElement;
@@ -1023,18 +1007,17 @@ function ObjectView(props: { machine: IMachineState, csectIndex: number, onSelec
 
     if (machine.csects.length === 0 || !csect) return <EmptyState text="No code loaded"/>;
 
-    // The highlighted row's background IS the accent color, so its text has to pick whichever of
-    // black/white actually reads against it - same rule CodeLineRow follows.
+    // The highlighted row's background is the accent color, so its text picks whichever of
+    // black/white reads against it - same rule CodeLineRow follows.
     const highlightTextColor = getContrastColor(accentColor);
 
-    // The block allocateMemory handed this CSECT - its base address IS the block key (see
-    // Memory.decompose), so the bytes are indexed straight by CSECT-relative offset.
+    // The block allocateMemory handed this CSECT; its base address is the block key (see
+    // Memory.decompose), so bytes index straight by CSECT-relative offset.
     const blockBytes: number[] = (machine.memory.memory as Record<number, number[]>)[csect.loadAddress] ?? [];
 
     const rows: ObjectRow[] = [
-        // DS/DC statements are skipped here because they reappear below as storage rows, which
-        // carry the field's real name and reserved length rather than the zero-length placeholder
-        // their parsedCode entry holds - listing both showed every declaration twice.
+        // DS/DC are skipped here: they reappear below as storage rows carrying the field's real
+        // name and reserved length, rather than their zero-length parsedCode placeholder.
         ...csect.parsedCode.filter(instr => instr.codeLine.operation !== 'DS' && instr.codeLine.operation !== 'DC').map((instr): ObjectRow => ({
             offset: instr.offset,
             length: instr.bytelength,
@@ -1093,12 +1076,11 @@ function ObjectView(props: { machine: IMachineState, csectIndex: number, onSelec
                         const bytes = blockBytes.slice(row.offset, row.offset + row.length);
                         const shown = bytes.slice(0, OBJECT_BYTES_SHOWN);
                         const allBytes = bytes.map(b => b.toString(16).toUpperCase().padStart(2, '0')).join(' ');
-                        // The statement about to execute, marked the same way the Code tab marks it.
-                        // Matched on the instruction rows only, so a storage field or pooled literal
-                        // that happens to share the offset can't be mistaken for it.
+                        // The statement about to execute. Instruction rows only, so a storage field
+                        // or literal sharing the offset can't be mistaken for it.
                         const isQueued = row.kind === 'instruction' && row.offset === queuedOffset;
-                        // On the accent background every column has to switch to the contrasting
-                        // colour, or the dimmer ones (Loc, Len) become unreadable.
+                        // Every column switches to the contrasting colour on the accent background,
+                        // or the dimmer ones (Loc, Len) become unreadable.
                         const cell = (color: string) => ({
                             color: isQueued ? highlightTextColor : color,
                             fontFamily: MONO, fontSize: 11, padding: '2px 8px', border: BORDER,
@@ -1114,8 +1096,7 @@ function ObjectView(props: { machine: IMachineState, csectIndex: number, onSelec
                                 <td style={{ ...cell(DIM), whiteSpace: 'nowrap', textAlign: 'right' }}>
                                     {row.length}
                                 </td>
-                                {/* Elided rows carry their whole byte string as a tooltip, so a long
-                                    literal or save area is still fully inspectable on hover. */}
+                                {/* Elided rows keep the full byte string as a tooltip. */}
                                 <td
                                     title={bytes.length > shown.length ? allBytes : undefined}
                                     style={{ ...cell(bytes.some(b => b !== 0) ? accentColor : DIM), whiteSpace: 'nowrap' }}
@@ -1131,7 +1112,7 @@ function ObjectView(props: { machine: IMachineState, csectIndex: number, onSelec
                 </tbody>
             </table>
 
-            {/* Explain the cases that legitimately show zeros, so they don't read as a bug. */}
+            {/* Explains the cases that legitimately show zeros. */}
             <div style={{ color: DIM, fontSize: 10, fontFamily: UI_FONT, marginTop: 8, lineHeight: 1.5 }}>
                 Object code is assembled from each statement's resolved base/displacement fields.
                 Macros (WTO, STORAGE) show only the SVC they reduce to, not their parameter-list
@@ -1339,11 +1320,9 @@ function FieldsTable(props: { mode: ByteMode }) {
     let mem = new Memory();
     mem.memory = machine.memory.memory;
 
-    // Entry 0 of each group is its name/header record, so anything longer than that has real fields
-    // to show. A group with none - the interpreter-provided register save area is one, being a bare
-    // block with no declared layout - has nothing to contribute to a FIELDS view, and rendered as a
-    // heading above an empty table. Indices are captured BEFORE filtering so the `DSECT N` fallback
-    // label (used when a section was declared without a name) stays stable.
+    // Entry 0 is the group's name record, so anything longer has real fields. A group with none -
+    // the register save area, a bare block with no declared layout - has nothing to show in a FIELDS
+    // view. Indices are captured BEFORE filtering so the `DSECT N` fallback label stays stable.
     const groups = machine.dsectParsed
         .map((dsect, dsectIdx) => ({ dsect, dsectIdx }))
         .filter(({ dsect }) => dsect.length > 1);
@@ -1660,19 +1639,16 @@ function MemoryPanel(props: { onHeaderMinWidthChange?: (width: number) => void }
     const { machine, changedAddresses, changeSource } = useMachineStore();
     const { accentColor } = useThemeStore();
     const memory = machine.memory.memory;
-    // Each CSECT's own block (its code plus its declared storage and literal pool) is presented by
-    // the Code panel's Object tab instead, laid out statement by statement - showing it here too,
-    // as an unexplained hex block among the DSECTs, was more confusing than useful.
+    // Each CSECT's own block is presented by the Code panel's Object tab instead, laid out
+    // statement by statement, rather than as an unexplained hex block among the DSECTs.
     const csectBlockAddresses = new Set(machine.csects.map(csect => csect.loadAddress));
     const addresses = Object.keys(memory).filter(addr => !csectBlockAddresses.has(Number(addr)));
     const [page, setPage] = useState<string>('');
     const [mode, setMode] = useState<ByteMode>('hex');
     const containerRef = useRef<HTMLDivElement>(null);
     const [bytesPerRow, setBytesPerRow] = useState<number>(16);
-    // Set whenever a change elsewhere (Run/Step, or a Fields-panel edit) lands somewhere this
-    // panel should jump to - drives both the DSECT dropdown switch and the row scroll below.
-    // Kept as the raw address (not a precomputed row index) so it stays correct across
-    // bytesPerRow's own responsive changes, which the effect that computes it doesn't depend on.
+    // Address a change elsewhere landed on - drives both the block switch and the row scroll below.
+    // Kept as the raw address, not a row index, so it survives bytesPerRow's responsive changes.
     const [scrollToAddress, setScrollToAddress] = useState<number | null>(null);
 
     // Measures the space actually available for the table (not the table itself, which would
@@ -1701,17 +1677,13 @@ function MemoryPanel(props: { onHeaderMinWidthChange?: (width: number) => void }
     const activePage = addresses.includes(page) ? page : addresses[0];
     const toDisplay = activePage ? memory[parseInt(activePage, 10)] : [];
 
-    // A change elsewhere (Run/Step, or an edit made through the Fields panel) should bring
-    // whatever block it landed in into view here automatically, rather than leaving the view
-    // sitting on whatever DSECT happened to be shown before - e.g. a write into DSA shouldn't
-    // require manually finding and selecting DSA from the dropdown first. Skipped when THIS
-    // panel is what caused the change (same convention the highlighting below already uses) -
-    // jumping the view while the user is mid-edit here would fight them.
+    // Bring whatever block a change landed in into view, so a write into DSA doesn't require
+    // finding DSA in the dropdown first. Skipped when THIS panel caused the change (same rule the
+    // highlighting below uses) - jumping the view mid-edit would fight the user.
     useEffect(() => {
         if (changeSource === 'memory-panel' || changedAddresses.size === 0) return;
-        // Insertion order matches write order (see MachineStore's Set construction from the
-        // backend's own touched-address list) - the first one is as good a representative as
-        // any when a single instruction touches several bytes at once (e.g. STM).
+        // Insertion order matches write order, so the first is a fine representative when one
+        // instruction touches several bytes (e.g. STM).
         const changedAddr = changedAddresses.values().next().value as number;
         const blockBase = addresses.map(Number).find(base => changedAddr >= base && changedAddr < base + memory[base].length);
         if (blockBase === undefined) return;
@@ -1722,12 +1694,9 @@ function MemoryPanel(props: { onHeaderMinWidthChange?: (width: number) => void }
     const changedRowRef = useRef<HTMLTableRowElement>(null);
     useEffect(() => {
         const row = changedRowRef.current;
-        // The actual scrolling container is PanelBody's own div (containerRef's direct parent,
-        // set to overflow:'auto') - scrollIntoView() isn't used here because it walks the WHOLE
-        // ancestor chain looking for scrollable containers, and can nudge outer ones by a stray
-        // pixel even when they have no visible scrollbar (overflow:hidden is still a valid
-        // programmatic scroll target) - visible as the whole webview jittering on every scroll.
-        // Computing the offset directly against just this one container avoids that entirely.
+        // Scrolls PanelBody's own div (containerRef's parent). Not scrollIntoView(), which walks
+        // the whole ancestor chain and can nudge outer containers by a pixel even without a visible
+        // scrollbar - that showed up as the whole webview jittering on every scroll.
         const container = containerRef.current?.parentElement;
         if (!row || !container) return;
         const rowRect = row.getBoundingClientRect();
@@ -1735,8 +1704,7 @@ function MemoryPanel(props: { onHeaderMinWidthChange?: (width: number) => void }
         const rowTopWithinContainer = rowRect.top - containerRect.top + container.scrollTop;
         container.scrollTop = rowTopWithinContainer - (container.clientHeight - rowRect.height) / 2;
     }, [scrollToAddress, activePage]);
-    // Recomputed from bytesPerRow every render (not stored alongside scrollToAddress) so a
-    // responsive column-count change doesn't leave it pointing at a stale row.
+    // Recomputed each render so a responsive column-count change can't leave it on a stale row.
     const scrollToRowIdx = scrollToAddress !== null && activePage && Number(activePage) <= scrollToAddress
         ? Math.floor((scrollToAddress - Number(activePage)) / bytesPerRow)
         : null;
@@ -1755,9 +1723,8 @@ function MemoryPanel(props: { onHeaderMinWidthChange?: (width: number) => void }
             <PanelLabel text="Memory"/>
             {addresses.length > 0 && (
                 <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                    {/* "BLOCK" rather than "DSECT" because the list isn't only DSECTs - the
-                        interpreter-provided register save area is in here too. Each CSECT's own
-                        block lives in the Code panel's Object tab instead. */}
+                    {/* "BLOCK", not "DSECT" - the register save area is in here too. Each CSECT's
+                        own block lives in the Code panel's Object tab. */}
                     <span style={{ color: DIM, fontSize: 11, fontFamily: UI_FONT, textTransform: 'uppercase' }}>BLOCK:</span>
                     <select
                         value={activePage}
@@ -1929,12 +1896,11 @@ function PanelHeader(props: { children: ReactNode }) {
     );
 }
 
-// noPadding drops the padding from THIS element (the actual scrolling container) - needed by
-// FieldsTable's sticky DSECT headers, which stick relative to their nearest scrolling ancestor's
-// own padding box. With padding here, a `position: sticky; top: 0` child still leaves a persistent
-// gap above it (a well-known CSS quirk, not fixable by styling the sticky child itself), through
-// which scrolled-past content stays visible. The caller re-applies the same 8px via a plain,
-// non-scrolling inner wrapper instead, which sticky positioning correctly ignores.
+// noPadding drops padding from THIS element, the actual scrolling container - needed by FieldsTable's
+// sticky DSECT headers, which stick relative to their scrolling ancestor's padding box. Padding here
+// leaves a permanent gap above a `top: 0` sticky child (a CSS quirk the child can't style away) that
+// scrolled-past content shows through. The caller re-applies the 8px on a non-scrolling inner
+// wrapper, which sticky positioning ignores.
 function PanelBody(props: { children: ReactNode, noPadding?: boolean }) {
     return <div style={{ flex: '1 1 auto', minHeight: 0, overflow: 'auto', padding: props.noPadding ? 0 : 8 }}>{props.children}</div>;
 }
@@ -2015,12 +1981,10 @@ function TutorialOverlay(props: { stepIndex: number, onNext: () => void, onPrev:
         return () => { window.removeEventListener('resize', measure); window.clearInterval(id); };
     }, [step.target]);
 
-    // Positions the callout from its own ACTUAL measured size (a fixed height guess falls apart
-    // the moment a step's body text needs more room than assumed, pushing Skip/Back/Next off-
-    // screen with no way to reach them) - runs synchronously before paint so there's no visible
-    // jump from a wrong initial position. The body text itself also has its own max-height/scroll
-    // below as a backstop, so even a viewport too short for the whole callout still leaves the
-    // title and button row on screen.
+    // Positions the callout from its ACTUAL measured size - a fixed height guess pushes
+    // Skip/Back/Next off-screen as soon as a step's text needs more room. Runs before paint so
+    // there's no visible jump. The body text also has its own max-height/scroll below as a
+    // backstop, so even a very short viewport keeps the title and button row reachable.
     useLayoutEffect(() => {
         const el = calloutRef.current;
         if (!el) return;

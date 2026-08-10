@@ -9,10 +9,7 @@ import { DCinterface, DSinterface, Instruction } from "./ParserInterfaces";
 import { off } from 'process';
 import { editorHighlight } from './execute';
 
-// A fresh, all-zero register file - derived from RegisterNames rather than a hand-written list of
-// 16 assignments, so it can't silently drift out of sync with it (a hand-written copy of this
-// previously existed inline in the reset-machine-state handler below and had quietly dropped R7,
-// so Reset never actually cleared it).
+// A fresh, all-zero register file, derived from RegisterNames so it can't drift out of sync with it.
 function zeroRegisters(): { [R in RegisterName]: bigint } {
     return Object.fromEntries(RegisterNames.map(reg => [reg, 0n])) as { [R in RegisterName]: bigint };
 }
@@ -32,15 +29,12 @@ interface MachineSnapshot {
     // genuinely looked at this point in history, instead of just going blank.
     touchedRegisters: RegisterName[];
     touchedAddresses: number[];
-    // Changes every step just like psw does (see execute.ts) - needs the same undo treatment so
-    // stepping back leaves the highlighted line and in-range bookkeeping matching wherever
-    // execution actually was at that point in history, rather than where the undone instruction
-    // left off.
+    // Change every step like psw does, so they need the same undo treatment - stepping back should
+    // show where execution actually was, not where the undone instruction left off.
     wasInRange: boolean;
     lastHighlightedLine: number;
-    // A copy of executedLines from right before the undone instruction ran - so stepping back
-    // past the first execution of a line un-highlights it again, rather than leaving it marked
-    // as executed forever.
+    // executedLines as of before the undone instruction, so stepping back past a line's first
+    // execution un-highlights it again rather than leaving it marked forever.
     executedLines: number[];
 }
 
@@ -49,12 +43,10 @@ interface MachineSnapshot {
 // likely to actually hit while debugging by hand.
 const MAX_STEP_HISTORY = 1000;
 
-// Minimum wall-clock gap between webview updates while Run is executing continuously. Posting one
-// every single instruction floods VS Code's webview message queue once a loop runs fast enough -
-// the extension finishes long before the webview drains the backlog of by-then-stale intermediate
-// states, making the UI look like it's still running well after it isn't. This keeps that backlog
-// small regardless of how fast any given loop runs; runInterpreter's own logic still guarantees the
-// true final state is always what actually reaches the frontend, never a stale skipped one.
+// Minimum gap between webview updates during a continuous Run. One per instruction floods the
+// webview's message queue on a fast loop, so the extension finishes long before the webview drains
+// the stale backlog and the UI looks like it's still running. runInterpreter still guarantees the
+// true final state reaches the frontend, never a skipped one.
 const RUN_UI_UPDATE_INTERVAL_MS = 50;
 
 export default class AsmViewProvider implements vscode.WebviewViewProvider {
@@ -71,14 +63,11 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
     // execute() runs far faster than that round trip and would otherwise blow straight past
     // wherever the breakpoint was by the time a stop request came back.
     private breakpoints: Set<number>;
-    // The preCode/codeSegment line arrays behind each entry in machineState.csects, cached at
-    // Load time so switchCsect can cheaply re-run csectParser for whichever CSECT becomes active
-    // (re-establishing its own USING addressability on the shared register file) without needing
-    // to re-read the editor or re-slice the whole module again. preCodeLines/codeSegmentLines
-    // always cover the CSECT's FULL body (needed so USING/DSECT/equate resolution sees the whole
-    // thing) - csectStartLine/displayStart/displayEnd are what let interpret_code compute where
-    // execution should start and where its highlighted range ends (see toAbsoluteLines,
-    // findInitialPsw).
+    // The line arrays behind each machineState.csects entry, cached at Load time so switchCsect can
+    // re-run csectParser for whichever CSECT becomes active (re-establishing its USING
+    // addressability) without re-reading the editor. These cover each CSECT's FULL body, so
+    // USING/DSECT/equate resolution sees all of it; csectStartLine/displayStart/displayEnd are what
+    // let interpret_code work out where execution starts and where its highlighted range ends.
     private discoveredCsects: { name: string, preCodeLines: string[], codeSegmentLines: string[], csectStartLine: number, csectEndLine: number, displayStart: number, displayEnd: number }[];
     // Registers WRITTEN by the most recently executed instruction, regardless of whether the
     // value actually ended up different (e.g. `LA R4,10` when R4 is already 10 still counts) -
@@ -342,14 +331,11 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
 		});
     }
     
-    // Interpret function that finds every CSECT in the module and parses each one independently,
-    // keeping each CSECT's FULL body as its parsedCode (not just the lines overlapping the
-    // current editor selection) - so a branch/jump can still reach a label or subroutine outside
-    // the highlighted range. What the selection actually controls is where execution STARTS
-    // (findInitialPsw) and where a plain sequential fallthrough (as opposed to an explicit
-    // branch) still ends the run (hiStart/hiEnd, checked in execute.ts). A CSECT only appears at
-    // all if the selection overlaps it somewhere; the rest are discovered but simply not shown,
-    // so a later selection change can narrow or widen the list.
+    // Finds every CSECT in the module and parses each independently, keeping each one's FULL body as
+    // its parsedCode so a branch can reach a label outside the highlighted range. The selection only
+    // controls where execution STARTS (findInitialPsw) and where a plain fallthrough ends the run
+    // (hiStart/hiEnd, in execute.ts). A CSECT is shown only if the selection overlaps it, so a later
+    // selection change can narrow or widen the list.
     public interpret_code() {
         this.machineState.memory = new Memory();
         this.machineState.psw = 0;
@@ -378,45 +364,37 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
             codeSegmentLines: moduleLines.slice(region.startLine, region.endLine),
             csectStartLine: region.startLine,
             csectEndLine: region.endLine,
-            // Clamped to the CSECT's own bounds, so a selection spanning past either edge (or a
-            // missing/empty selection) still just shows that whole CSECT.
+            // Clamped to the CSECT's bounds, so a selection past either edge (or none at all)
+            // still just shows the whole CSECT.
             displayStart: selectedRange ? Math.max(region.startLine, selectedRange.start) : region.startLine,
             displayEnd: selectedRange ? Math.min(region.endLine, selectedRange.end + 1) : region.endLine,
         }));
 
-        // FIRST PASS, per CSECT: run each one's location counter over its whole body to work out
-        // where every instruction and every DS/DC field lands relative to the section's start (see
-        // CsectParser.computeCsectLayout), then LOAD it - one contiguous real memory block holding
-        // its code followed by its own storage, exactly as a real link-edit/program-fetch would
-        // place it. Everything downstream (instruction addresses, BALR/BASR return addresses,
-        // `LA reg,LABEL`, cross-CSECT branches) is a genuine offset from these load addresses, so
-        // this has to happen before any operand gets resolved in the second pass below.
+        // FIRST PASS, per CSECT: run its location counter over the whole body to place every
+        // instruction and DS/DC field (see CsectParser.computeCsectLayout), then LOAD it - one
+        // contiguous block of code followed by its own storage, as a link-edit would place it.
+        // Everything downstream (instruction addresses, return addresses, `LA reg,LABEL`,
+        // cross-CSECT branches) is an offset from these, so it precedes the second pass below.
         const layouts = this.discoveredCsects.map(csect => computeCsectLayout(csect.codeSegmentLines));
         const loadAddresses = layouts.map(layout => this.machineState.memory.allocateMemory(Math.max(layout.totalLength, 1)));
 
-        // Place each CSECT's literal pool into its block. Assembling a literal means emitting its
-        // value as a real constant in storage (that's the whole point of LTORG), so the bytes have
-        // to actually BE there before anything reads them - a `CLC FIELD,=F'0'` genuinely fetches
-        // this fullword from memory rather than being handed the number some other way.
+        // Place each CSECT's literal pool into its block: assembling a literal means emitting its
+        // value as real storage, so `CLC FIELD,=F'0'` genuinely fetches that fullword from memory.
         layouts.forEach((layout, i) => {
             for (const literal of layout.literals.values()) {
                 literal.bytes.forEach((byte, k) => this.machineState.memory.writeByte(loadAddresses[i] + literal.offset + k, byte));
             }
         });
 
-        // Keyed by name so a bare CSECT name anywhere in ANY of these CSECTs' own code (e.g.
-        // `LA R15,OTHERCSECT`) resolves to that CSECT's real entry-point address - which is all a
-        // branch through that register then needs (see execute.ts's resolveBranchTarget).
+        // Keyed by name so a bare CSECT name in any of these CSECTs (e.g. `LA R15,OTHERCSECT`)
+        // resolves to that CSECT's real entry point - all a branch through it needs.
         const csectAddresses = new Map(this.discoveredCsects.map((c, i) => [c.name, loadAddresses[i]]));
 
-        // Real HLASM allows a CSECT to define its own DS/DC storage directly in its own body
-        // (addressed via `USING *,reg` after establishing reg as a base register, e.g. `BALR
-        // 12,0` / `USING *,12`) rather than routing storage through a separate DSECT. Registered
-        // here purely so the Fields/Memory panels can show it: the CSECT's own block is the base,
-        // and each field's offset is already relative to that (past the code), so the two panels
-        // display exactly the addresses the running code actually uses. Operand resolution itself
-        // reads the layout directly rather than this (see parseOperand), which keeps two CSECTs
-        // with identically-named fields from resolving to each other's storage.
+        // A CSECT can define its own DS/DC storage in its body, addressed via `USING *,reg` (e.g.
+        // `BALR 12,0` / `USING *,12`), rather than through a separate DSECT. Registered here only
+        // so the Fields/Memory panels can show it at the addresses the running code uses. Operand
+        // resolution reads the layout directly instead (see parseOperand), so two CSECTs with
+        // identically-named fields can't resolve to each other's storage.
         this.discoveredCsects.forEach((csect, i) => {
             const selfFields = layouts[i].selfStorageFields;
             if (selfFields.length === 0) return;
@@ -424,17 +402,15 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
             this.machineState.dsectParsed.push([nameField, ...selfFields]);
         });
 
-        // Built in REVERSE file order so csect 0 (the default active one) is parsed LAST - its
-        // own USING statements are then the ones left in effect on the shared register file once
-        // this loop finishes, without needing a redundant re-parse (and duplicate error popups)
-        // just to re-establish its addressing right after.
+        // Built in REVERSE file order so csect 0 (the default active one) is parsed LAST, leaving
+        // its own USINGs in effect on the shared register file - no redundant re-parse (and
+        // duplicate error popups) needed afterwards.
         let mergedEquates: Record<string, number> = {};
         const built: IMachineState['csects'] = new Array(this.discoveredCsects.length);
         for (let i = this.discoveredCsects.length - 1; i >= 0; i--) {
             const csect = this.discoveredCsects[i];
             try {
-                // SECOND PASS: resolves every operand against the first pass's symbol table and
-                // this CSECT's real load address.
+                // SECOND PASS: resolves operands against the symbol table and real load address.
                 const { parsedCode, equates } = csectParser(csect.preCodeLines, csect.codeSegmentLines, this.machineState, csectAddresses, layouts[i], loadAddresses[i]);
                 mergedEquates = { ...mergedEquates, ...Object.fromEntries(equates) };
                 built[i] = {
@@ -449,8 +425,8 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
                     totalLength: layouts[i].totalLength,
                     selfStorageFields: layouts[i].selfStorageFields,
                     literals: [...layouts[i].literals.values()],
-                    // Kept as the CSECT's FULL body (not trimmed to the display range) so a
-                    // branch can still reach a label/subroutine outside it - see execute.ts.
+                    // The FULL body, not trimmed to the display range, so a branch can reach a
+                    // label outside it - see execute.ts.
                     parsedCode: toAbsoluteLines(parsedCode, csect.csectStartLine),
                 };
             } catch (e) {
@@ -460,27 +436,25 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
         }
         this.machineState.csects = built;
 
-        // Assemble each instruction into real machine code and place it at its own address, so the
-        // code region genuinely holds object code (see Encode.encodeInstruction). Necessarily after
-        // the second pass, since an encoding is built out of the resolved base/displacement fields.
-        // Never read back to execute anything - the interpreter runs the parsed instructions - so
-        // this is purely what the Object tab displays, and anything unencodable is left as zeros.
+        // Assemble each instruction into machine code at its own address (see Encode). Must follow
+        // the second pass, since an encoding is built from the resolved base/displacement fields.
+        // Never read back to execute anything, so it's purely what the Object tab displays;
+        // anything unencodable stays zeros.
         for (const csect of built) {
             for (const instr of csect.parsedCode) {
                 const bytes = encodeInstruction(instr, csect.loadAddress);
                 if (!bytes) continue;
-                // Clamped to the length the location counter reserved, so a mis-sized encoding can
-                // never bleed into the neighbouring instruction's bytes.
+                // Clamped to the reserved length so a mis-sized encoding can't bleed into the
+                // next instruction.
                 bytes.slice(0, instr.bytelength).forEach((byte, k) => this.machineState.memory.writeByte(csect.loadAddress + instr.offset + k, byte));
             }
         }
-        // Loading a program isn't the program modifying storage - clear the write-tracking so the
-        // Memory panel doesn't flag every constant and instruction as "just changed" on a load.
+        // Loading isn't the program modifying storage - clear write-tracking so the Memory panel
+        // doesn't flag every constant and instruction as changed on load.
         this.machineState.memory.touched.clear();
 
-        // Also surface DSECT-internal EQUs (e.g. `DSA_LEN EQU *-DSA`) in the Equates tab -
-        // buildEquates only picks up plain `NAME EQU <number>` lines, not these, but dsect_parser
-        // already resolves their value into the field's own `offset`.
+        // Surface DSECT-internal EQUs (`DSA_LEN EQU *-DSA`) in the Equates tab too: buildEquates
+        // only picks up plain `NAME EQU <number>`, but dsect_parser resolves these into `offset`.
         for (const dsect of this.machineState.dsectParsed) {
             for (const field of dsect) {
                 if (field.DStype === 'EQUATES') {
@@ -500,16 +474,14 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
             this.machineState.lastHighlightedLine = -1;
             this.displayError(new Error("No CSECT found in the current selection."));
         } else {
-            // Just mirror csect 0's fields - no need to re-run csectParser again here, since the
-            // reverse-order loop above already left its own USING statements in effect.
+            // Mirror csect 0's fields; the reverse-order loop above already left its USINGs active.
             this.machineState.activeCsectIndex = 0;
             this.machineState.rawCode = built[0].rawCode;
             this.machineState.hiStart = built[0].hiStart;
             this.machineState.hiEnd = built[0].hiEnd;
             this.machineState.parsedCode = built[0].parsedCode;
-            // parsedCode now holds the whole CSECT, not just the highlighted subset - execution
-            // still has to start at the first line the user actually selected, not the CSECT's
-            // own first line.
+            // parsedCode holds the whole CSECT, so execution still has to start at the first line
+            // the user selected, not the CSECT's own first.
             const initialPsw = findInitialPsw(built[0].parsedCode, built[0].hiStart);
             this.machineState.psw = initialPsw;
             this.machineState.initialPsw = initialPsw;
@@ -519,23 +491,19 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
                 ? built[0].parsedCode[initialPsw].codeLine.lineNum
                 : -1;
             resetExecutionState();
-            // A real OS loader sets R14 to a genuine return address into the caller before a
-            // program starts; this interpreter IS the caller, so it seeds the dedicated
-            // "return to caller" address instead (see IMachineState.RETURN_TO_CALLER_ADDRESS).
-            // A program's closing `BR R14` - having round-tripped this value through its own
-            // STM/LM epilogue - then resolves to "the program is finished" rather than branching
-            // back into its own code.
+            // A real OS loader passes a return address into the caller in R14; this interpreter IS
+            // the caller, so it seeds RETURN_TO_CALLER_ADDRESS. A closing `BR R14` - having
+            // round-tripped through the program's STM/LM epilogue - then ends the program.
             this.machineState.registers.R14 = BigInt(RETURN_TO_CALLER_ADDRESS);
-            // A real OS/360 loader also hands a program a genuine register-save area, with R13
-            // already pointing at it, before the program's own entry linkage 18 fullwords (72
-            // bytes) matches the real, standard IBM save-area size.
+            // A loader also hands the program a register-save area with R13 pointing at it, before
+            // its entry linkage runs. 18 fullwords (72 bytes) is the standard IBM save-area size.
             this.machineState.registers.R13 = BigInt(this.machineState.memory.allocateMemory(72));
-            // Standard z/OS entry linkage also passes the program its own entry-point address in
-            // R15. That's what makes the near-universal `LR R12,R15` / `USING MYCSECT,R12` prologue
-            // work: R12 ends up holding the CSECT's real base, which every displacement the
-            // assembler computed off that USING is relative to. Without it R12 would start at 0 and
-            // each of those displacements would resolve against nothing.
+            // z/OS entry linkage also passes the entry-point address in R15, which is what makes
+            // the usual `LR R12,R15` / `USING MYCSECT,R12` prologue work - R12 ends up holding the
+            // CSECT's real base, the point every displacement off that USING is relative to.
             this.machineState.registers.R15 = BigInt(built[0].loadAddress);
+            // Named so the Memory panel labels this block instead of showing a bare hex address
+            // (it keys off dsectParsed[i][0].Name). The *...* form marks it interpreter-provided.
             this.machineState.dsectParsed.push([{ Name: '*SAVEAREA*', DStype: 'name field', bytelength: 0, multiplier: 0, offset: Number(this.machineState.registers.R13), isDC: false }]);
         }
 
@@ -553,12 +521,10 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
         }
     }
 
-    // Makes csects[index] the active one: mirrors its rawCode/hiStart/hiEnd/parsedCode into the
-    // top-level fields execute.ts and the Code panel already read, resets psw to the first
-    // instruction in ITS OWN highlighted range, then re-runs just that CSECT's own
-    // preCode/codeSegment scan to re-establish ITS OWN USING addressability on the shared
-    // register file - registers/memory/condition code/step history are otherwise left exactly as
-    // they were (see switchCsect).
+    // Makes csects[index] active: mirrors its fields into the top-level ones execute.ts and the Code
+    // panel read, resets psw to the first instruction in ITS highlighted range, then re-scans just
+    // that CSECT to re-establish ITS USING addressability. Registers, memory, condition code and
+    // step history are left as they were (see switchCsect).
     private activateCsect(index: number) {
         const csect = this.machineState.csects[index];
         const cached = this.discoveredCsects[index];
@@ -588,23 +554,20 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
         }
     }
 
-    // Puts psw back where the run started (not a hardcoded 0 - the highlighted range's own first
-    // instruction may sit at some other index) once a run ends, whether by reaching the end of
-    // the code or erroring out. wasInRange/lastHighlightedLine reset alongside it so the Code
-    // panel's highlighted row snaps back to the start too - that first instruction genuinely IS
-    // what a further Step/Run will execute, so it's shown as queued like any other real position.
-    // Note: execute()'s own postamble now handles the normal "reached end of highlighted range"
-    // case internally before returning false, so this mostly matters for the rarer paths that
-    // return false without doing that themselves (a crash, or psw already invalid on entry).
+    // Puts psw back where the run started once it ends - not a hardcoded 0, since the highlighted
+    // range's first instruction may sit elsewhere. wasInRange/lastHighlightedLine reset with it so
+    // the Code panel's highlight snaps back too; that instruction IS what a further Step will run.
+    // execute()'s postamble handles the normal end-of-range case itself, so this mainly covers the
+    // rarer paths that return false without doing so (a crash, or psw already invalid on entry).
     private resetPswToStart() {
         this.machineState.psw = this.machineState.initialPsw;
         this.machineState.wasInRange = true;
         this.machineState.lastHighlightedLine = this.machineState.parsedCode[this.machineState.initialPsw]?.codeLine.lineNum ?? -1;
     }
 
-    // Handler for the Code panel's CSECT dropdown. Registers, memory, condition code, and
-    // step-back history are shared/persistent across CSECTs (matching how one real load module's
-    // CSECTs all share the same register file) - only the active code and PSW change.
+    // Handler for the Code panel's CSECT dropdown. Registers, memory, condition code and step-back
+    // history persist across CSECTs (as one real load module's CSECTs share a register file); only
+    // the active code and PSW change.
     public switchCsect(index: number) {
         if (this.running) return;
         this.activateCsect(index);
@@ -619,11 +582,9 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
         let ranInstruction = true;
         this.running = true;
 
-        // Union of everything touched by every instruction since the last update actually SENT
-        // (not just the most recent one) - an instruction whose own update got throttled away
-        // would otherwise have its touches silently dropped once the next iteration's own
-        // pushHistory-driven clear (below) wipes touchedRegisters/memory.touched for step-back
-        // purposes, regardless of whether a UI update happened to fire this iteration.
+        // Union of everything touched since the last update actually SENT, not just the most recent
+        // instruction - otherwise a throttled-away update's touches are lost when the next
+        // iteration's pushHistory clear wipes touchedRegisters/memory.touched.
         const accumulatedTouchedRegisters = new Set<RegisterName>();
         const accumulatedTouchedAddresses = new Set<number>();
         let lastUiUpdateTime = 0;
@@ -936,16 +897,14 @@ function get_entire_module() {
 
 interface CsectRegion { name: string; startLine: number; endLine: number; }
 
-// Scans the whole module for CSECT boundaries: each CSECT runs from its own CSECT/START statement
-// up to (but excluding) whichever comes first - another CSECT/START, a DSECT, or EOF - mirroring
-// the same "closed by another DSECT, a CSECT, or EOF" rule interpret_dsect() already applies to
-// DSECTs. START is real HLASM's other CSECT-opening statement (`name START addr`), so it's treated
-// identically to a named CSECT here.
+// Scans the module for CSECT boundaries: each runs from its CSECT/START statement up to whichever
+// comes first - another CSECT/START, a DSECT, or EOF - the same rule interpret_dsect() applies to
+// DSECTs. START is HLASM's other CSECT-opening statement, so it's treated identically.
 function findCsectRegions(lines: string[]): CsectRegion[] {
     const regions: CsectRegion[] = [];
     let current: CsectRegion | null = null;
-    // Tracks where the first CSECT/DSECT/START statement (if any) appears, so the fallback below
-    // can tell "no code before it" apart from "no such statement anywhere in the file".
+    // Where the first CSECT/DSECT/START statement appears, so the fallback below can tell "no code
+    // before it" from "no such statement anywhere".
     let firstSectionLine = -1;
 
     for (let i = 0; i < lines.length; i++) {
@@ -970,14 +929,10 @@ function findCsectRegions(lines: string[]): CsectRegion[] {
     }
     if (current) regions.push(current);
 
-    // Real HLASM allows the CSECT/START statement to be omitted entirely - any code appearing
-    // before the first CSECT/DSECT/START statement (including a file with none at all) belongs to
-    // an implicit, unnamed control section, exactly as a real assembler treats it. Only synthesize
-    // that section when there's actually something to run in it, though - otherwise a legitimate
-    // DSECT-first file (pure field definitions, no code) would get a spurious empty CSECT, and a
-    // header of pure listing directives (TITLE, SPACE, ...) before a real CSECT/START statement
-    // would get parsed as if it were code and throw "unsupported instruction" errors it never used
-    // to.
+    // HLASM allows the CSECT/START statement to be omitted: code before the first
+    // CSECT/DSECT/START (or a file with none) belongs to an implicit, unnamed control section. Only
+    // synthesized when there's something to run in it, so a DSECT-first file doesn't get a spurious
+    // empty CSECT and a header of listing directives isn't parsed as code.
     const leadingEnd = firstSectionLine === -1 ? lines.length : firstSectionLine;
     if (hasImplicitCsectCode(lines.slice(0, leadingEnd))) {
         regions.unshift({ name: '', startLine: 0, endLine: leadingEnd });
@@ -986,15 +941,10 @@ function findCsectRegions(lines: string[]): CsectRegion[] {
     return regions;
 }
 
-// Directives real HLASM allows before the first CSECT/DSECT/START statement that have no runtime
-// effect on their own - pure listing control (TITLE, SPACE, ...), I/O layout declarations
-// (DCBD) csectParser already treats as inert, and EQU (a compile-time symbol value, not code -
-// and one that's ALREADY picked up regardless via buildEquates scanning a real CSECT's own
-// preCode, which is exactly what this leading span becomes once it's excluded here). A header
-// consisting only of these (plus comments/blank lines) shouldn't count as "code" needing an
-// implicit CSECT synthesized around it - e.g. hfibdemo.asm's `TITLE`/`DCBD`/register-name `EQU`
-// header, sitting above its own real `HFIBDEMO CSECT`, would otherwise spawn a bogus, empty
-// "CSECT 1" entry alongside the real one.
+// Directives allowed before the first CSECT/DSECT/START that have no runtime effect: listing
+// control, DCBD (already inert in csectParser), and EQU (a compile-time value, picked up anyway by
+// buildEquates scanning what this leading span becomes - a CSECT's preCode). A header of only these
+// plus comments isn't "code", so it shouldn't get an implicit CSECT synthesized around it.
 const HEADER_ONLY_DIRECTIVES = new Set(['TITLE', 'SPACE', 'EJECT', 'PRINT', 'ICTL', 'ISEQ', 'PUNCH', 'REPRO', 'DCBD', 'EQU', 'YREGS']);
 
 function hasImplicitCsectCode(lines: string[]): boolean {

@@ -95,20 +95,16 @@ export const formats: InstructionFormat[] = [
     {
         formatName: "My-Branch",
         operandTypes:["register"],
-        // BR/B are really BCR with an unconditional mask - a 2-byte RR-format instruction. Now
-        // that a CSECT's instructions get real byte addresses off its own location counter (see
-        // CsectParser.computeCsectLayout), this length directly shifts every address after it,
-        // so it has to match the real encoding rather than the placeholder 1 it used to carry.
+        // BR/B are BCR with an unconditional mask: a 2-byte RR instruction. Instructions get real
+        // byte addresses off the location counter, so this length shifts every address after it.
         length: 2
     },
     {
         formatName: "Macro-Obtain",
-        // STORAGE OBTAIN (GETMAIN) - a real macro, which in HLASM expands to a whole call sequence
-        // rather than one instruction. The single operand is the register holding the byte count to
-        // allocate, extracted from LENGTH=(Rn) by CsectParser's own STORAGE handling rather than the
-        // normal operand tokenizer. Given one instruction's worth of length (rather than the 0 it
-        // used to carry) so each STORAGE statement occupies its own distinct address in the
-        // CSECT's location counter - at 0 they would all share the section's entry address.
+        // STORAGE OBTAIN (GETMAIN) - a macro, which in HLASM expands to a whole call sequence. Its
+        // one operand is the register holding the byte count, pulled from LENGTH=(Rn) by
+        // CsectParser's STORAGE handling rather than the normal tokenizer. Given one instruction's
+        // length so each STORAGE statement gets its own address instead of sharing the entry point.
         operandTypes:["register"],
         length: 4
     },
@@ -283,7 +279,7 @@ export const supportedInstructions: InstructionSpec[] = [
         mnemonic: "BR",
         name: "Branch(32)",
         format: findFormat("My-Branch"),
-        // BR is BCR with an unconditional mask - the mask isn't stored, it's implied.
+        // BCR with an unconditional mask; the mask is implied, not stored.
         opcode: 0x07,
     },
     {
@@ -332,8 +328,8 @@ export const supportedInstructions: InstructionSpec[] = [
         mnemonic: "JZ",
         name: "Jump Zero(32)",
         format: findFormat("My-Jump"),
-        // The extended jump mnemonics are all BRC (A7 x4) with a fixed condition mask in the
-        // middle nibble: 8 selects CC 0 only, 7 selects everything but, F selects all.
+        // The extended jump mnemonics are BRC (A7 x4) with a fixed mask in the middle nibble:
+        // 8 selects CC 0 only, 7 selects everything else, F selects all.
         opcode: 0xA784,
     },
     {
@@ -364,8 +360,7 @@ export const supportedInstructions: InstructionSpec[] = [
         mnemonic: "WTO",
         name: "Write to Operator",
         format: findFormat("WTO"),
-        // A macro, so what it really assembles to is the supervisor call it routes through.
-        opcode: 0x0A23,   // SVC 35
+        opcode: 0x0A23,   // macro - assembles to the SVC it routes through (SVC 35)
     },
     {
         mnemonic: "DS",
@@ -537,8 +532,7 @@ export const supportedInstructions: InstructionSpec[] = [
         mnemonic: "STORAGE_OBTAIN",
         name: "Storage Obtain (GETMAIN)",
         format: findFormat("Macro-Obtain"),
-        // Macro, like WTO above - assembles to the GETMAIN supervisor call.
-        opcode: 0x0A0A,   // SVC 10
+        opcode: 0x0A0A,   // macro - the GETMAIN supervisor call (SVC 10)
     },
 
     // Here are the instructions that still need to be implemented.
@@ -550,10 +544,7 @@ export const supportedInstructions: InstructionSpec[] = [
     },
     */
 
-    // Not supported in this project's S/360 scope (real S/370+ extended-precision floating
-    // point) - this whole block was PREVIOUSLY dead code for a different reason: the "still
-    // needs to be implemented" comment just above used to be left open (no closing `*/`) all
-    // the way past LNR/LPR/BALR below, silently commenting all three of them out too.
+    // Out of this project's S/360 scope (S/370+ extended-precision floating point).
     /*
     {
         mnemonic: "LPDR",

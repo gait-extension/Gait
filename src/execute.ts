@@ -13,18 +13,15 @@ function baseDisplacement(machine: IMachineState, op: Operand) {
     return base + index + op.displacement + op.immediate;;
 }
 
-// A conditional branch's 4-bit condition mask. The mask is written as the instruction's first
-// operand, and both formats that carry one (BC's RX-b, BCR's RR) declare that position as a
-// REGISTER - so the parser resolves `BC 8,LABEL`'s mask into baseReg 'R8', and the value is the
-// register NUMBER. Reading it from `immediate` instead (as both handlers used to) always produced
-// 0, which is why no BC or BCR ever branched.
+// A conditional branch's 4-bit condition mask. Both formats carrying one (BC's RX-b, BCR's RR)
+// declare that operand position as a REGISTER, so `BC 8,LABEL`'s mask parses into baseReg 'R8' and
+// the value is the register NUMBER - not `immediate`, which is always 0 here.
 function conditionMask(op: Operand): number {
     return Math.max(0, RegisterNames.indexOf(op.baseReg)) & 0xF;
 }
 
-// Whether a condition mask selects the current condition code. The mask's high bit selects CC 0,
-// then 4 selects CC 1, 2 selects CC 2, and 1 selects CC 3 - so the bit to test is (3 - CC), not CC
-// itself. BCR had these reversed, which inverted every mask that wasn't all-ones.
+// Whether a condition mask selects the current condition code. Mask bit 8 selects CC 0, 4 selects
+// CC 1, 2 selects CC 2, 1 selects CC 3 - so the bit to test is (3 - CC), not CC itself.
 function maskSelectsConditionCode(mask: number, conditionCode: number): boolean {
     return (mask & (1 << (3 - conditionCode))) !== 0;
 }
@@ -109,13 +106,11 @@ export function execute(machine: IMachineState): boolean {
         return false;
     }
 
-    // A branch/jump is honored even when it lands outside the highlighted range (e.g. a call to
-    // a subroutine written elsewhere in the same CSECT that the user didn't highlight) - but
-    // plain sequential fallthrough past the edge of what was actually selected isn't; that just
-    // means whatever comes next in the file isn't part of the highlighted snippet, not that the
-    // user meant to keep running it. Only the moment of leaving a still-in-range run this way
-    // ends execution - once it's legitimately outside (having jumped there on purpose), it keeps
-    // going normally until it falls off the CSECT's own end (caught above) or branches back.
+    // A branch outside the highlighted range is honored (a call to a subroutine the user didn't
+    // highlight), but plain fallthrough past the selection's edge isn't - that just means what
+    // follows isn't part of the snippet. Only the moment of leaving a still-in-range run ends
+    // execution; once legitimately outside, it runs on until it falls off the CSECT's end or
+    // branches back.
     const inRange = currentLine >= machine.hiStart && currentLine < machine.hiEnd;
     if (!inRange && !arrivedViaJump && machine.wasInRange) {
         vscode.window.showInformationMessage('Reached End of Selected Code');
@@ -338,10 +333,7 @@ export function execute(machine: IMachineState): boolean {
 
         //check if branch condition is met
         if (maskSelectsConditionCode(mask, machine.conditionCode)) {
-            // A real address now, so it goes through the same resolution BR does. Previously this
-            // assigned targetAddress straight to psw as if it were an array index - which meant a
-            // label operand (carrying no address at all back then) silently branched to
-            // instruction 0 instead of the label, so `BC 8,SOMELABEL` never actually worked.
+            // A real address, so it resolves the same way BR's does.
             machine.psw = resolveBranchTarget(machine, targetAddress);
             machine.didJump = true;
         } else {
@@ -433,10 +425,7 @@ export function execute(machine: IMachineState): boolean {
         // Save the real return address, same as BALR/BASR above.
         machine.registers[op1.baseReg] = BigInt(returnAddress(machine));
 
-        // op2 is a normal base-displacement address operand, so its effective address IS the
-        // branch target - it used to be added to psw (an array index) as though the operand were a
-        // relative offset, which made a label operand branch to whatever index its displacement
-        // happened to equal rather than to the label.
+        // op2 is a normal base-displacement operand, so its effective address IS the branch target.
         machine.psw = resolveBranchTarget(machine, baseDisplacement(machine, op2));
         machine.didJump = true;
 
@@ -471,8 +460,8 @@ export function execute(machine: IMachineState): boolean {
             && targetRegister !== 'R0';
 
         if (shouldBranch) {
-            // Register holds a real instruction address - resolveBranchTarget validates it (and
-            // raises S0C1 if it names nothing), replacing the old psw-index bounds check.
+            // Register holds a real instruction address; resolveBranchTarget raises S0C1 if it
+            // names nothing.
             machine.psw = resolveBranchTarget(machine, Number(targetAddress));
             machine.didJump = true;
         }
@@ -512,22 +501,17 @@ export function execute(machine: IMachineState): boolean {
         alu.doOperation(ALUOp.CMP, firstValue, secondValue, {signed: false});
 
     } else if (instr === "BASR" || instr === "BALR") {
-        // BASR/BALR R1,R2 - stores the return address in R1, then branches to the address in R2.
-        // This interpreter doesn't model the one real difference between them (BASR sets the new
-        // instruction address's high-order addressing-mode bit from AMODE; BALR doesn't touch
-        // it) - both behave identically here.
+        // BASR/BALR R1,R2 - save the return address in R1, then branch to the address in R2. Their
+        // one real difference (BASR sets the addressing-mode bit from AMODE) isn't modeled, so both
+        // behave identically.
 
-        // 1. Save the return address - the real byte address of the next instruction, exactly what
-        // a real machine's link register holds. A later `BR` back through it resolves by address,
-        // so it returns here correctly whether or not this call crossed into another CSECT.
+        // 1. The real byte address of the next instruction, as a link register holds. A later `BR`
+        // resolves it by address, so it returns here even if this call crossed into another CSECT.
         machine.registers[op1.baseReg] = BigInt(returnAddress(machine));
 
-        // 2. Branch to the address in the second operand register - EXCEPT when R2 names general
-        // register 0 specifically (by register NUMBER, not whatever value R0 happens to hold, per
-        // the real architecture's own special case). That's the standard idiom for establishing a
-        // base register without actually jumping anywhere (`BALR 12,0`) - without this check, R0
-        // holding its default value of 0 would resolve to psw index 0 and wrongly jump straight
-        // back to the very first instruction instead of just falling through to the next one.
+        // 2. Branch to the address in op2's register - except when op2 names register 0 (by
+        // register NUMBER, not R0's contents, per the architecture). That's the idiom for
+        // establishing a base register without jumping (`BALR 12,0`).
         if (op2.baseReg !== 'R0') {
             machine.psw = resolveBranchTarget(machine, Number(machine.registers[op2.baseReg]));
             machine.didJump = true;
@@ -706,10 +690,9 @@ export function execute(machine: IMachineState): boolean {
         }
 
     } else if (instr === "STORAGE_OBTAIN") {
-        // Returns its address in R1, per real STORAGE OBTAIN convention. If the length matches
-        // an already-allocated DSECT's total size, reuse that DSECT's real address instead of a
-        // new block - keeps it consistent with what a later USING/LR and the Fields/Memory panel
-        // both point at for that DSECT. No CC.
+        // Returns the address in R1, per STORAGE OBTAIN convention. If the length matches an
+        // already-allocated DSECT's total size, reuse that DSECT's address so a later USING/LR and
+        // the Fields/Memory panels all point at the same place. No CC.
         const length = Number(machine.registers[op1.baseReg]);
         const matchingDsect = machine.dsectParsed.find(dsect => {
             const totalSize = dsect.reduce((sum, field) => sum + field.bytelength, 0);
@@ -719,23 +702,18 @@ export function execute(machine: IMachineState): boolean {
         machine.registers.R1 = BigInt(addr);
 
     } else if (instr === "DS" || instr === "DC") {
-        // Pure storage-definition statements - their layout (offset/length) is handled entirely
-        // at parse time (see AsmViewProvider's CSECT self-storage table / DsectParser for DSECT
-        // fields); a DC's literal initial value isn't modeled into memory yet, so both are plain
-        // no-ops here, same as a real assembler treats them as generating data, not code.
+        // Storage definitions: their layout is fixed at parse time and their bytes are placed at
+        // load time, so at runtime both are no-ops - they generate data, not code.
         machine.psw++;
         return execute(machine);
         }
 
 
 
-    // Whether the instruction that just ran (BEFORE psw moves below) was itself in the
-    // highlighted range - captured before it's overwritten, so the look-ahead can tell "just fell
-    // through past the edge of the highlighted range" apart from "already continuing normally in
-    // subroutine code that was reached by an earlier jump", exactly like the top-of-function check
-    // does. Without this, a plain (non-jump) instruction anywhere inside an out-of-range
-    // subroutine would look identical to the real fallthrough-past-the-edge case and wrongly end
-    // the run.
+    // Whether the instruction that just ran was itself in the highlighted range - captured before
+    // psw moves, so the look-ahead below can tell falling off the range's edge apart from carrying
+    // on in subroutine code reached by an earlier jump. Without it, any non-jump instruction inside
+    // an out-of-range subroutine would look like the fallthrough case and wrongly end the run.
     const ranFromInRange = machine.wasInRange;
 
     if (!machine.didJump) machine.psw++;
@@ -783,10 +761,8 @@ function reestablishCsectAddressing(machine: IMachineState, csectIndex: number) 
     const codeSegmentLines = moduleLines.slice(target.csectStartLine, target.csectEndLine);
     const csectAddresses = new Map(machine.csects.map(c => [c.name, c.loadAddress]));
     try {
-        // Re-derives the layout rather than caching it - it's a cheap single scan, and re-running
-        // it here keeps this path from needing its own copy of every CSECT's first-pass result.
-        // loadAddress is the one thing that must NOT be recomputed: re-allocating would hand back
-        // a different block and orphan everything already written into this CSECT's storage.
+        // Layout is re-derived (a cheap scan) rather than cached. loadAddress must NOT be:
+        // re-allocating would hand back a different block and orphan this CSECT's stored data.
         const layout = computeCsectLayout(codeSegmentLines);
         csectParser(preCodeLines, codeSegmentLines, machine, csectAddresses, layout, target.loadAddress);
     } catch (e) {
@@ -811,15 +787,12 @@ function switchActiveCsect(machine: IMachineState, csectIndex: number, reestabli
     }
 }
 
-// Resolves a branch target ADDRESS (whatever a register or a resolved symbol actually holds) to
-// the psw index execution should continue at. Every code address in this interpreter is a real
-// byte address now - a CSECT's own load address plus the offset its location counter assigned the
-// instruction - so this is a genuine address lookup, exactly like the hardware loading a new
-// instruction address into the PSW, rather than the synthetic index encoding it replaced.
+// Resolves a branch target ADDRESS (whatever a register or resolved symbol holds) to the psw index
+// to continue at. Code addresses are real byte addresses - a CSECT's load address plus the offset
+// its location counter assigned - so this is a genuine address lookup.
 function resolveBranchTarget(machine: IMachineState, address: number): number {
-    // The program's entry linkage left this in R14: branching through it returns to the caller,
-    // which for this interpreter means the program is finished. Reported as "one past the last
-    // instruction" so execute()'s own end-of-code handling takes it from here.
+    // Entry linkage left this in R14: branching through it returns to the caller, i.e. the program
+    // is finished. Reported as one-past-the-last so execute()'s end-of-code handling takes over.
     if (address === RETURN_TO_CALLER_ADDRESS) return machine.parsedCode.length;
 
     const target = resolveCodeAddress(machine, address);
@@ -832,8 +805,8 @@ function resolveBranchTarget(machine: IMachineState, address: number): number {
     return target.pswIndex;
 }
 
-// The real byte address of the instruction psw+1 would run next, for the BAL/BALR/BAS/BASR family
-// to save as their return address - the same value a real machine puts in the link register.
+// The real byte address of the next instruction, for the BAL/BALR/BAS/BASR family to save as their
+// return address.
 function returnAddress(machine: IMachineState): number {
     return instructionAddress(machine, machine.activeCsectIndex, machine.psw + 1) ?? RETURN_TO_CALLER_ADDRESS;
 }
