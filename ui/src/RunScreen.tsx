@@ -1339,11 +1339,22 @@ function FieldsTable(props: { mode: ByteMode }) {
     let mem = new Memory();
     mem.memory = machine.memory.memory;
 
+    // Entry 0 of each group is its name/header record, so anything longer than that has real fields
+    // to show. A group with none - the interpreter-provided register save area is one, being a bare
+    // block with no declared layout - has nothing to contribute to a FIELDS view, and rendered as a
+    // heading above an empty table. Indices are captured BEFORE filtering so the `DSECT N` fallback
+    // label (used when a section was declared without a name) stays stable.
+    const groups = machine.dsectParsed
+        .map((dsect, dsectIdx) => ({ dsect, dsectIdx }))
+        .filter(({ dsect }) => dsect.length > 1);
+
+    if (groups.length === 0) return <EmptyState text="No fields defined"/>;
+
     return (
         <div style={{ padding: 8 }}>
             <table style={{ width: '100%', borderCollapse: 'collapse' }}>
                 <tbody>
-                    {machine.dsectParsed.map((dsect, dsectIdx) => (
+                    {groups.map(({ dsect, dsectIdx }) => (
                         <Fragment key={dsectIdx}>
                             <tr>
                                 <td colSpan={5} style={{ position: 'sticky', top: 0, zIndex: 1, background: PANEL_BG, color: accentTextColor, fontFamily: UI_FONT, fontSize: 11, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.05em', padding: '4px 8px' }}>
