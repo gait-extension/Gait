@@ -94,6 +94,14 @@ export interface InstructionSpec {
      * Absent for DS/DC, which generate data rather than code.
      */
     opcode?: number;
+    /**
+     * For a branch whose 4-bit condition mask is fixed by the MNEMONIC rather than written as an
+     * operand - every extended mnemonic (`BE` -> 8, `BNE` -> 7, `BH` -> 2, ...) plus the
+     * unconditional forms (`B`/`BR`/`J` -> 15). The encoder places it in the instruction's mask
+     * field and execute.ts tests it against the condition code, so the two can't disagree.
+     * Absent for BC/BCR, which take the mask as a real operand.
+     */
+    conditionMask?: number;
     opCode?: OperandType[];            //Put in for future use
     execution?: (machine: IMachineState, operands: Operand[]) => void;
 }

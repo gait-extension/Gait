@@ -40,6 +40,12 @@ export function deserializeMachine(json: string) {
     for (let reg of RegisterNames) {
         state.registers[reg] = BigInt(state.registers[reg]);
     }
+    // Each stacked entry's registers went out as strings too (see serializeMachine's replacer).
+    for (const entry of state.linkageStack ?? []) {
+        for (let reg of RegisterNames) {
+            entry.registers[reg] = BigInt(entry.registers[reg]);
+        }
+    }
 
     let newMem = new Memory();
     let ref = state.memory;
@@ -76,6 +82,15 @@ export interface CsectSection {
     // layout's Map, since a Map doesn't survive the JSON round trip to the webview.
     selfStorageFields: DSinterface[];
     literals: LiteralEntry[];
+}
+
+// One linkage-stack state entry, as BAKR forms and PR unstacks. The real facility also saves the
+// PSW's other fields and the access registers; only what this interpreter models is kept.
+export interface LinkageStackEntry {
+    // Instruction address PR resumes at - BAKR's R1 contents, or the next instruction if R1 is 0.
+    returnAddress: number;
+    // The caller's registers at the point of the BAKR. PR restores only R2-R14 from these.
+    registers: { [R in RegisterName]: bigint };
 }
 
 // A real OS passes a return address into the caller in R14. This interpreter IS the caller, so
@@ -143,6 +158,9 @@ interface IMachineState {
     // to know about multi-CSECT support.
     csects: CsectSection[];
     activeCsectIndex: number;
+    // The linkage stack BAKR pushes onto and PR pops from - the ESA/390 facility that replaces
+    // save-area chaining for prolog/epilogue linkage.
+    linkageStack: LinkageStackEntry[];
     wto: string;
     didJump?: boolean;
     LogoUri: string;

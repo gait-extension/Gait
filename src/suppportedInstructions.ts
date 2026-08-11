@@ -93,6 +93,15 @@ export const formats: InstructionFormat[] = [
         length: 4
     },
     {
+        formatName: "RX-b-ext",
+        // The extended branch mnemonics (BE/BNE/BH/BL/BNH/BNL/BZ/BP, and unconditional B). Encoded
+        // exactly like BC's RX-b, but the condition mask comes from the mnemonic (see
+        // InstructionSpec.conditionMask) rather than being written as an operand - so the only
+        // operand in the source is the branch target.
+        operandTypes:["base-displacement-length"],
+        length: 4
+    },
+    {
         formatName: "My-Branch",
         operandTypes:["register"],
         // BR/B are BCR with an unconditional mask: a 2-byte RR instruction. Instructions get real
@@ -117,6 +126,13 @@ export const formats: InstructionFormat[] = [
         formatName: "WTO",
         operandTypes:["base-displacement"],
         length: 4
+    },
+    {
+        formatName: "E",
+        // Opcode only, no operands at all (PR). codeLineRegex always requires an operand, so these
+        // are recognized in csectParser's bare-token fallback instead.
+        operandTypes:[],
+        length: 2
     },
     {
         formatName: "Dummy",
@@ -279,14 +295,128 @@ export const supportedInstructions: InstructionSpec[] = [
         mnemonic: "BR",
         name: "Branch(32)",
         format: findFormat("My-Branch"),
-        // BCR with an unconditional mask; the mask is implied, not stored.
-        opcode: 0x07,
+        opcode: 0x07,          // BCR
+        conditionMask: 0xF,    // unconditional
     },
+    // The extended branch mnemonics: BC with the condition mask supplied by the mnemonic. Which
+    // code each mask selects depends on what set the condition code - after a COMPARE, CC 0/1/2
+    // mean equal/low/high; after arithmetic they mean zero/minus/plus. That's why BE and BZ (and
+    // BH and BP) share a mask: they're the same test, named for the context they read best in.
     {
         mnemonic: "B",
         name: "Branch(32)",
-        format: findFormat("My-Branch"),
-        opcode: 0x07,
+        // Not My-Branch like BR: `B` takes a TARGET ADDRESS (`B LABEL`), where BR takes a register.
+        format: findFormat("RX-b-ext"),
+        opcode: 0x47,          // BC
+        conditionMask: 0xF,    // unconditional
+    },
+    {
+        mnemonic: "BE",
+        name: "Branch on Equal",
+        format: findFormat("RX-b-ext"),
+        opcode: 0x47,
+        conditionMask: 8,      // CC 0
+    },
+    {
+        mnemonic: "BZ",
+        name: "Branch on Zero",
+        format: findFormat("RX-b-ext"),
+        opcode: 0x47,
+        conditionMask: 8,      // CC 0
+    },
+    {
+        mnemonic: "BNE",
+        name: "Branch on Not Equal",
+        format: findFormat("RX-b-ext"),
+        opcode: 0x47,
+        conditionMask: 7,      // CC 1, 2 or 3
+    },
+    {
+        mnemonic: "BL",
+        name: "Branch on Low",
+        format: findFormat("RX-b-ext"),
+        opcode: 0x47,
+        conditionMask: 4,      // CC 1
+    },
+    {
+        mnemonic: "BH",
+        name: "Branch on High",
+        format: findFormat("RX-b-ext"),
+        opcode: 0x47,
+        conditionMask: 2,      // CC 2
+    },
+    {
+        mnemonic: "BP",
+        name: "Branch on Plus",
+        format: findFormat("RX-b-ext"),
+        opcode: 0x47,
+        conditionMask: 2,      // CC 2
+    },
+    {
+        mnemonic: "BNL",
+        name: "Branch on Not Low",
+        format: findFormat("RX-b-ext"),
+        opcode: 0x47,
+        conditionMask: 11,     // CC 0, 2 or 3
+    },
+    {
+        mnemonic: "BNH",
+        name: "Branch on Not High",
+        format: findFormat("RX-b-ext"),
+        opcode: 0x47,
+        conditionMask: 13,     // CC 0, 1 or 3
+    },
+    {
+        mnemonic: "BNZ",
+        name: "Branch on Not Zero",
+        format: findFormat("RX-b-ext"),
+        opcode: 0x47,
+        conditionMask: 7,      // CC 1, 2 or 3
+    },
+    {
+        mnemonic: "BM",
+        name: "Branch on Minus",
+        format: findFormat("RX-b-ext"),
+        opcode: 0x47,
+        conditionMask: 4,      // CC 1
+    },
+    {
+        mnemonic: "BNM",
+        name: "Branch on Not Minus",
+        format: findFormat("RX-b-ext"),
+        opcode: 0x47,
+        conditionMask: 11,     // CC 0, 2 or 3
+    },
+    {
+        mnemonic: "BNP",
+        name: "Branch on Not Plus",
+        format: findFormat("RX-b-ext"),
+        opcode: 0x47,
+        conditionMask: 13,     // CC 0, 1 or 3
+    },
+    {
+        mnemonic: "BO",
+        name: "Branch on Overflow/Ones",
+        format: findFormat("RX-b-ext"),
+        opcode: 0x47,
+        // CC 3 - set by an arithmetic overflow, and by TM when every tested bit is a one.
+        conditionMask: 1,
+    },
+    {
+        mnemonic: "BNO",
+        name: "Branch on Not Overflow/Not Ones",
+        format: findFormat("RX-b-ext"),
+        opcode: 0x47,
+        conditionMask: 14,     // CC 0, 1 or 2
+    },
+    {
+        mnemonic: "NOP",
+        name: "No Operation",
+        format: findFormat("RX-b-ext"),
+        opcode: 0x47,
+        // Mask 0 selects no condition code at all, so this is BC's "never branch" form - a real
+        // instruction that costs its 4 bytes and falls through, not a directive.
+        conditionMask: 0,
     },
     {
         mnemonic: "BAS",
@@ -299,6 +429,18 @@ export const supportedInstructions: InstructionSpec[] = [
         name: "Branch and Save Register",
         format: findFormat("RR"),
         opcode: 0x0D,
+    },
+    {
+        mnemonic: "BAKR",
+        name: "Branch and Stack",
+        format: findFormat("RRE"),
+        opcode: 0xB240,
+    },
+    {
+        mnemonic: "PR",
+        name: "Program Return",
+        format: findFormat("E"),
+        opcode: 0x0101,
     },
     {
         mnemonic: "BAL",
@@ -328,21 +470,24 @@ export const supportedInstructions: InstructionSpec[] = [
         mnemonic: "JZ",
         name: "Jump Zero(32)",
         format: findFormat("My-Jump"),
-        // The extended jump mnemonics are BRC (A7 x4) with a fixed mask in the middle nibble:
-        // 8 selects CC 0 only, 7 selects everything else, F selects all.
-        opcode: 0xA784,
+        // The relative jumps are BRC (A7 x4) with the same fixed masks as the extended branches
+        // above - the mask lands in the middle nibble of the halfword when encoded.
+        opcode: 0xA74,
+        conditionMask: 8,      // CC 0
     },
     {
         mnemonic: "JNZ",
         name: "Jump Not Zero(32)",
         format: findFormat("My-Jump"),
-        opcode: 0xA774,
+        opcode: 0xA74,
+        conditionMask: 7,      // CC 1, 2 or 3
     },
     {
         mnemonic: "J",
         name: "Jump (32)",
         format: findFormat("My-Jump"),
-        opcode: 0xA7F4,
+        opcode: 0xA74,
+        conditionMask: 0xF,    // unconditional
     },
     {
         mnemonic: "XR",

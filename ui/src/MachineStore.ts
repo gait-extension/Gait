@@ -93,6 +93,7 @@ const useMachineStore = create<MachineStore>((_set, get) => {
             parsedCode: [],
             csects: [],
             activeCsectIndex: 0,
+            linkageStack: [],
             dsectParsed: [],
             wto: '',
             registers: {

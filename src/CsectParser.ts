@@ -387,6 +387,20 @@ export function csectParser(preCode: string[], codeSegment: string[], machineSta
                 // location counter here - so there's nothing left for this pass to do.
                 continue;
             }
+            // A real instruction that takes no operands at all (E format, e.g. PR). codeLineRegex's
+            // op1 is mandatory, so these can only be recognized here - which also picks up the
+            // `PR ,` spelling, where the lone comma is just an empty-operand placeholder.
+            const bareSpec = getInstruction(bareTokens[1] ?? '');
+            if (bareSpec.mnemonic !== '' && bareSpec.format.operandTypes.length === 0) {
+                parsedCodeLines.push({
+                    codeLine: { lineNum: i, label: bareTokens[0], operation: bareSpec.mnemonic, operands: '', rawCode: thisLine },
+                    spec: bareSpec,
+                    operands: [],
+                    offset: layout.lineOffsets.get(i) ?? 0,
+                    bytelength: bareSpec.format.length,
+                });
+                continue;
+            }
             showError(new Error(`Line ${i+1}: Could not parse '${thisLine.trim()}' as a valid instruction. Skipping this line.`));
             continue;
         }

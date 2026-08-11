@@ -130,6 +130,7 @@ export function execute(machine: IMachineState): boolean {
     let op2: Operand = ops[1] || {baseReg: 0};
     let op3: Operand = ops[2] || {baseReg: 0};
     let instr = machine.parsedCode[machine.psw].codeLine.operation;
+    let spec = machine.parsedCode[machine.psw].spec;
     let alu = new ALU(machine);
 
     machine.didJump = false;
@@ -208,6 +209,14 @@ export function execute(machine: IMachineState): boolean {
         let registerval1 = machine.registers[op1.baseReg];
         let registerval2 = machine.registers[op2.baseReg];
         alu.doOperation(ALUOp.CMP, registerval1, registerval2);
+
+    } else if (spec.format.formatName === 'RX-b-ext') {
+        // An extended branch mnemonic (BE/BNE/BH/BL/BNH/BNL/BZ/BP, and unconditional B): BC with
+        // the mask fixed by the mnemonic, so the only operand is the target address.
+        if (maskSelectsConditionCode(spec.conditionMask ?? 0, machine.conditionCode)) {
+            machine.psw = resolveBranchTarget(machine, baseDisplacement(machine, op1));
+            machine.didJump = true;
+        }
 
     } else if (instr === "JZ") {
         if (machine.conditionCode === 0)
@@ -521,6 +530,39 @@ export function execute(machine: IMachineState): boolean {
         if (op1.constStr) {
             op1.constStr = `R${op2.baseReg}`; // Indicate source register
         }
+
+    } else if (instr === "BAKR") {
+        // Branch and Stack. Unlike BASR/BALR it writes no register: the return address goes onto the
+        // linkage stack instead - R1's contents if R1 names a register other than 0, otherwise the
+        // next instruction's address - together with the caller's registers, for PR to restore.
+        machine.linkageStack.push({
+            returnAddress: op1.baseReg !== 'R0' ? Number(machine.registers[op1.baseReg]) : returnAddress(machine),
+            registers: { ...machine.registers },
+        });
+        // Branches only if R2 names a register other than 0, so the standard entry prolog
+        // `BAKR R14,0` stacks state and falls straight through.
+        if (op2.baseReg !== 'R0') {
+            machine.psw = resolveBranchTarget(machine, Number(machine.registers[op2.baseReg]));
+            machine.didJump = true;
+        }
+
+    } else if (instr === "PR") {
+        // Program Return - unstacks the entry BAKR pushed and resumes at its return address.
+        const entry = machine.linkageStack.pop();
+        if (entry === undefined) {
+            throw new Error(`ABEND S0C1. PR with an empty linkage stack.`, {
+                cause: 'No matching BAKR has been executed to stack a state entry to return through.',
+            });
+        }
+        // Only R2-R14 are restored: R0, R1 and R15 deliberately keep whatever the returning code
+        // left in them, which is how a return code in R15 (and parameters in R0/R1) survive the
+        // return.
+        for (let n = 2; n <= 14; n++) {
+            const reg = `R${n}` as RegisterName;
+            machine.registers[reg] = entry.registers[reg];
+        }
+        machine.psw = resolveBranchTarget(machine, entry.returnAddress);
+        machine.didJump = true;
 
     } else if (instr === "CLGR") {  //64-BIT INSTRUCTION
         const val1 = machine.registers[op1.baseReg];

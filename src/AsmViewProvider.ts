@@ -1,5 +1,5 @@
 import * as vscode from 'vscode';
-import IMachineState, { deserializeMachine, serializeMachine, getCurrentLineIdx, RegisterName, RegisterNames, RETURN_TO_CALLER_ADDRESS, UNNAMED_CSECT_LABEL } from './IMachineState';
+import IMachineState, { deserializeMachine, serializeMachine, getCurrentLineIdx, RegisterName, RegisterNames, RETURN_TO_CALLER_ADDRESS, UNNAMED_CSECT_LABEL, LinkageStackEntry } from './IMachineState';
 import { dsect_parser } from './DsectParser';
 import Memory, { IMemoryBank } from './Memory';
 import { csectParser, computeCsectLayout } from './CsectParser';
@@ -36,6 +36,9 @@ interface MachineSnapshot {
     // executedLines as of before the undone instruction, so stepping back past a line's first
     // execution un-highlights it again rather than leaving it marked forever.
     executedLines: number[];
+    // BAKR pushes and PR pops during a run, so stepping back has to restore the stack too - or an
+    // undone BAKR would leave its entry behind for a later PR to return through.
+    linkageStack: LinkageStackEntry[];
 }
 
 // Caps how many instructions "Step Back" can undo - mostly a safety net against unbounded memory
@@ -118,6 +121,7 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
             wasInRange: this.machineState.wasInRange,
             lastHighlightedLine: this.machineState.lastHighlightedLine,
             executedLines: [...this.machineState.executedLines],
+            linkageStack: this.machineState.linkageStack.map(e => ({ returnAddress: e.returnAddress, registers: { ...e.registers } })),
         });
         if (this.stepHistory.length > MAX_STEP_HISTORY) {
             this.stepHistory.shift();
@@ -141,6 +145,7 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
         this.machineState.wasInRange = snapshot.wasInRange;
         this.machineState.lastHighlightedLine = snapshot.lastHighlightedLine;
         this.machineState.executedLines = snapshot.executedLines;
+        this.machineState.linkageStack = snapshot.linkageStack.map(e => ({ returnAddress: e.returnAddress, registers: { ...e.registers } }));
 
         this.touchedRegisters.clear();
         for (const reg of snapshot.touchedRegisters) {
@@ -184,6 +189,7 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
             parsedCode: [],
             csects: [],
             activeCsectIndex: 0,
+            linkageStack: [],
             dsectParsed: [],
             DClist: [],
             LogoUri: "",
@@ -268,6 +274,7 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
                         this.machineState.initialPsw = 0;
                         this.machineState.initialCsectIndex = 0;
                         this.machineState.executedLines = [];
+                        this.machineState.linkageStack = [];
 
                         this.machineState.pswStored = 0;    //Clear the data out of the psw.
 
@@ -340,6 +347,7 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
         this.machineState.memory = new Memory();
         this.machineState.psw = 0;
         this.machineState.executedLines = [];
+        this.machineState.linkageStack = [];
         this.machineState.loadCount++;
         this.stepHistory = [];
         try {

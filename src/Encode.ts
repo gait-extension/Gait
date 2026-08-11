@@ -37,6 +37,8 @@ export function encodeInstruction(instr: Instruction, loadAddress: number): numb
     // Opcode widths vary by format - see InstructionSpec.opcode.
     const opcode = instr.spec.opcode;
     if (opcode === undefined) return null;
+    // Only set for branches whose mask comes from the mnemonic rather than an operand.
+    const mask = (instr.spec.conditionMask ?? 0) & 0xF;
 
     switch (format) {
         case 'RR': {
@@ -87,17 +89,24 @@ export function encodeInstruction(instr: Instruction, loadAddress: number): numb
             return [(opcode >> 4) & 0xFF, (regNum(op1?.baseReg) << 4) | (opcode & 0xF), imm >> 8, imm & 0xFF];
         }
         case 'My-Branch': {
-            // BR/B are BCR; the unconditional mask is implied by the mnemonic, so fill it in.
-            return [opcode, 0xF0 | regNum(op1?.baseReg)];
+            // BR is BCR with the mask fixed by the mnemonic.
+            return [opcode, (mask << 4) | regNum(op1?.baseReg)];
+        }
+        case 'RX-b-ext': {
+            // An extended branch mnemonic - BC's encoding with the mask from the mnemonic instead
+            // of from an operand, so the lone operand is the target address.
+            if (!op1) return null;
+            const [bd1, bd2] = baseDisp(op1);
+            return [opcode, (mask << 4) | regNum(op1.indexReg), bd1, bd2];
         }
         case 'My-Jump': {
-            // BRC: signed halfword count relative to its own address. The opcode already carries
-            // this mnemonic's fixed mask; op1 holds the target label's resolved address.
+            // BRC: signed halfword count relative to its own address. 12-bit opcode with the mask
+            // between its halves; op1 holds the target label's resolved address.
             if (!op1) return null;
             const target = op1.displacement;
             if (!target) return null;   // label never resolved to an address
             const relative = ((target - (loadAddress + instr.offset)) / 2) & 0xFFFF;
-            return [opcode >> 8, opcode & 0xFF, relative >> 8, relative & 0xFF];
+            return [(opcode >> 4) & 0xFF, (mask << 4) | (opcode & 0xF), relative >> 8, relative & 0xFF];
         }
         case 'RIL-a': {
             // SLFI - 32-bit immediate, opcode laid out like RI-a's.
@@ -114,6 +123,10 @@ export function encodeInstruction(instr: Instruction, loadAddress: number): numb
             return [opcode >> 8, (regNum(op1?.baseReg) << 4) | regNum(op2.indexReg),
                     (regNum(op2.baseReg) << 4) | ((disp & 0xFFF) >> 8), disp & 0xFF,
                     (disp >> 12) & 0xFF, opcode & 0xFF];
+        }
+        case 'E': {
+            // Two-byte opcode, no operand fields.
+            return [opcode >> 8, opcode & 0xFF];
         }
         case 'WTO':
         case 'Macro-Obtain': {
