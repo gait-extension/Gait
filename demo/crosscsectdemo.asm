@@ -10,7 +10,7 @@
 *        run, not a runtime branch target.                           *
 *                                                                     *
 *        MAIN loads R2, branches into HELPER via BASR to double it,  *
-*        then HELPER branches back via BR 14 - the very same         *
+*        then HELPER branches back via BR 13 - the very same         *
 *        register BASR just saved a return address into, now         *
 *        holding a fully-qualified address back into MAIN. Step      *
 *        through this with Step to watch the "CSECT:" dropdown       *
@@ -32,8 +32,8 @@ MAIN     RMODE ANY
          XR    2,2                Clear R2
          A     2,=F'21'           R2 = 21
 *
-         LA    15,HELPER          R15 = HELPER's own (synthetic) address
-         BASR  13,15              Save return addr in R14, branch to HELPER
+         LA    15,HELPER     R15 = HELPER's own (synthetic) address
+         BASR  13,15         Save return addr in R13, branch to HELPER
 *
          MVC   MTEXT,=C'MAIN: back from HELPER - check R2 in DEC mode'
          LHI   1,44
@@ -68,7 +68,7 @@ HELPER   RMODE ANY
          WTO   TEXT=HPARM
 *
          DROP  10
-         BR    14                 Return to MAIN via BASR's saved address
+         BR    13        Return to MAIN via BASR's saved address
 *
 ***********************************************************************
 *        DYNAMIC WORKING STORAGE - HELPER                            *
