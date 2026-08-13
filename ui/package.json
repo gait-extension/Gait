@@ -5,6 +5,8 @@
   "source": "src/index.html",
   "scripts": {
     "start": "parcel",
+    "clean": "node -e \"require('fs').rmSync('dist', { recursive: true, force: true })\"",
+    "prebuild": "npm run clean",
     "build": "parcel build src/index.html --public-url /ui/dist",
     "watch": "parcel watch src/index.html --public-url /ui/dist"
   },
