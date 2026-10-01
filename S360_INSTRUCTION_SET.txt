@@ -14,7 +14,7 @@ translation instructions (LRA, PTLB, RRB), STIDP, variable-length MVCL/CLCL,
 extended-precision floating point, and any RRE/RI/RXY-format instruction
 (those formats didn't exist until S/370 and later).
 
-IMPLEMENTED / NOT IMPLEMENTED below is against THIS interpreter (Forge),
+IMPLEMENTED / NOT IMPLEMENTED below is against THIS interpreter (Gait),
 verified directly against src/execute.ts and src/CsectParser.ts/DsectParser.ts
 - not just what's parsed, but what actually DOES something when run. A few
 mnemonics are registered by the parser but have no case in execute.ts at all;

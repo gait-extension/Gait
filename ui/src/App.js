@@ -11,7 +11,7 @@ const MachineStore_1 = __importDefault(require("./MachineStore"));
 const ExecuteControls_1 = __importDefault(require("./ExecuteControls"));
 const IMachineState_1 = require("../../src/IMachineState");
 const Memory_1 = __importDefault(require("../../src/Memory"));
-// import companyLogo from './FORGE-Icon.svg';
+// import companyLogo from './Gait-Icon.svg';
 function App() {
     const { loaded, updateFromExtension, stopFromExtension, newWto } = (0, MachineStore_1.default)();
     (0, utils_1.once)(() => {
@@ -49,7 +49,7 @@ function WelcomeScreen() {
             
             
             
-            <h1>Welcome to Forge, the High-level Assembler Interpreter for VScode!</h1>
+            <h1>Welcome to Gait, the High-level Assembler Interpreter for VScode!</h1>
 
             
 
@@ -73,8 +73,8 @@ function RunScreen() {
                     <img style={{ height: '100px', float: 'right', marginTop: 10 }} src='https://cdn.nwe.io/files/x/9a/36/18c0753905389955eeef81d868eb.png' alt="21cs Logo"/>
                 </div>
 
-                <div className='forgelogos' style={{ height: '130px', float: 'right', clear: 'none', margin: 0, paddingRight: 50 }}>
-                    <img style={{ height: '100px', float: 'right', marginTop: 20 }} src={LogoURI} alt="Forge Logo"/>
+                <div className='gaitlogos' style={{ height: '130px', float: 'right', clear: 'none', margin: 0, paddingRight: 50 }}>
+                    <img style={{ height: '100px', float: 'right', marginTop: 20 }} src={LogoURI} alt="Gait Logo"/>
                 </div>
 
             </div>

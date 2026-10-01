@@ -1,11 +1,11 @@
-# Forge
+# Gait
 
-This is the README for Forge, or the High Level Assembler Interpreter for VScode. 
+This is the README for Gait, or the High Level Assembler Interpreter for VScode. 
 Please read the Docs if more detailed info is needed.
 
 ## Features
 
-FORGEⁿ features that are currently available:
+Gait features that are currently available:
 
 • Most components of virtual machine:
 • Memory array

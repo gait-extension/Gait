@@ -77,7 +77,7 @@ async function copyImageToClipboard(image: AttachedImage): Promise<void> {
 }
 
 function buildMailtoUrl(params: { name: string, email: string, feedbackType: FeedbackType, title: string, description: string, imageCount: number }): string {
-    const typeLabel = params.feedbackType === 'bug' ? 'Forge Bug Report' : 'Forge Feature Request';
+    const typeLabel = params.feedbackType === 'bug' ? 'Gait Bug Report' : 'Gait Feature Request';
     const bodyLines = [
         `Type: ${typeLabel}`,
         params.name ? `Name: ${params.name}` : null,

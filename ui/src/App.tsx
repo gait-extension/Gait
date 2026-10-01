@@ -73,10 +73,10 @@ function WelcomeScreen() {
                     gap: fluid(8, 32)
                 }}>
 
-                <img src={LogoURI} alt="Forge Logo" style={{ width: fluid(40, 480), maxWidth: '100%', height: 'auto' }} />
+                <img src={LogoURI} alt="Gait Logo" style={{ width: fluid(40, 480), maxWidth: '100%', height: 'auto' }} />
 
                 <div style={{ color: 'white', fontSize: fluid(16, 34), fontFamily: 'Inter, sans-serif', fontWeight: '400', lineHeight: '1.4' }}>
-                    Welcome to Forge, the High-level Assembler Interpreter for VScode!
+                    Welcome to Gait, the High-level Assembler Interpreter for VScode!
                 </div>
 
                 <div style={{ display: 'flex', flexDirection: 'column', gap: fluid(6, 12) }}>

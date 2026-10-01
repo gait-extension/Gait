@@ -211,7 +211,7 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
         this._view = webviewView;
 
         //load in logo image
-        const logoPath = vscode.Uri.joinPath(this._extensionUri, 'media', '../graphics/FORGE-Logo.svg');
+        const logoPath = vscode.Uri.joinPath(this._extensionUri, 'media', '../graphics/Gait-Logo.svg');
         const imageUri = this._view?.webview.asWebviewUri(logoPath);
         
         this.machineState.LogoUri = imageUri.toString();

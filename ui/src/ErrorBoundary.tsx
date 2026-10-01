@@ -21,7 +21,7 @@ export default class ErrorBoundary extends Component<Props, State> {
     }
 
     componentDidCatch(error: Error, info: ErrorInfo) {
-        console.error('Forge UI crashed:', error, info.componentStack);
+        console.error('Gait UI crashed:', error, info.componentStack);
     }
 
     render() {
@@ -40,7 +40,7 @@ export default class ErrorBoundary extends Component<Props, State> {
                     overflow: 'auto',
                 }}>
                     <div style={{ color: '#E5484D', fontWeight: 700, fontSize: 13, marginBottom: 10 }}>
-                        Forge hit an unexpected error while rendering:
+                        Gait hit an unexpected error while rendering:
                     </div>
                     <div>{this.state.error.message}</div>
                     <div style={{ color: '#606060', marginTop: 10 }}>{this.state.error.stack}</div>
