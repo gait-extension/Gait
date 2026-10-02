@@ -80,6 +80,12 @@ automatically recompile, and should update in the development host automatically
 
 Register display breaks on very thin windows, a fix for this is being worked on.
 
+## License
+
+Copyright 2025 21CS
+
+Licensed under the [Apache License, Version 2.0](https://www.apache.org/licenses/LICENSE-2.0). The full text is also included in the `LICENSE` file.
+
 ## Release Notes
 
 
@@ -185,3 +191,14 @@ Register display breaks on very thin windows, a fix for this is being worked on.
 >- Equates view now shows all equates, not just register EQUs
 
 ---
+
+
+### 1.1.4 - 9/21/26 - Renamed to Gait
+
+>#### General:
+>- Forge is now **Gait**. The extension ID is now `21CS.gait`, so uninstall the old Forge extension before installing this one
+>- New Gait logo and icon
+>- Released under the Apache License 2.0
+>- The description box on the bug report screen now starts at 4 lines tall instead of filling the panel
+>- Supported instructions reference trimmed and checked against the current instruction set
+

@@ -1,6 +1,6 @@
 # Change Log
 
-All notable changes to the "hlasmtest" extension will be documented in this file.
+All notable changes to the "Gait" extension will be documented in this file.
 
 Check [Keep a Changelog](http://keepachangelog.com/) for recommendations on how to structure this file.
 
@@ -107,3 +107,14 @@ Check [Keep a Changelog](http://keepachangelog.com/) for recommendations on how 
 >- Equates view now shows all equates, not just register EQUs
 
 ---
+
+
+### 1.1.4 - 9/21/26 - Renamed to Gait
+
+>#### General:
+>- Forge is now **Gait**. The extension ID is now `21CS.gait`, so uninstall the old Forge extension before installing this one
+>- New Gait logo and icon
+>- Released under the Apache License 2.0
+>- The description box on the bug report screen now starts at 4 lines tall instead of filling the panel
+>- Supported instructions reference trimmed and checked against the current instruction set
+

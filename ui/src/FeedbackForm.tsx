@@ -201,9 +201,12 @@ function FeedbackModal(props: { onClose: () => void }) {
                                     onDrop={onDrop}
                                     onDragOver={(evt) => evt.preventDefault()}
                                     placeholder="What happened, or what would you like to see? Paste (Ctrl+V) or drag in a screenshot."
-                                    rows={6}
+                                    rows={4}
                                     style={{
                                         width: '100%',
+                                        // App.css sets a global `textarea { height: 75vh }` that would override rows
+                                        height: 'auto',
+                                        margin: 0,
                                         boxSizing: 'border-box',
                                         background: '#252526',
                                         color: TEXT,
