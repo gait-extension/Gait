@@ -13,7 +13,11 @@ export function activate(context: vscode.ExtensionContext) {
     const provider = new AsmViewProvider(context.extensionUri);
 	
     context.subscriptions.push(
-		vscode.window.registerWebviewViewProvider(AsmViewProvider.viewType, provider)
+		vscode.window.registerWebviewViewProvider(AsmViewProvider.viewType, provider, {
+			// Keep the webview alive while its panel is hidden. Otherwise VS Code destroys it after a
+			// while and rebuilds it on the next show, which is when the panel could come back blank.
+			webviewOptions: { retainContextWhenHidden: true }
+		})
     );
 	
 	

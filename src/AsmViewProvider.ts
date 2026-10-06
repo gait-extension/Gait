@@ -887,11 +887,17 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
         const indexUri = vscode.Uri.joinPath(baseUri, 'index.html');
         const baseWebviewUri = webview.asWebviewUri(baseUri);
         
-        vscode.workspace.openTextDocument(indexUri).then(doc => {
-            let content = doc.getText();
-            content = content.replaceAll('/ui/dist', baseWebviewUri.toString());
-            webview.html = content;
-        });
+        // Read the file directly instead of opening it as a text document. openTextDocument can fail
+        // or stall if the file is being rewritten (a rebuild, a OneDrive sync), and with no catch the
+        // webview was left with no HTML at all: a blank panel and no error anywhere.
+        try {
+            const bytes = await vscode.workspace.fs.readFile(indexUri);
+            const content = new TextDecoder('utf-8').decode(bytes);
+            webview.html = content.replaceAll('/ui/dist', baseWebviewUri.toString());
+        } catch (err) {
+            console.error('Gait: failed to load ui/dist/index.html', err);
+            webview.html = `<body style="font-family: sans-serif; color: #ccc; padding: 16px;">Gait could not load its interface (${String(err)}). Close and reopen this panel, or reload the window.</body>`;
+        }
     }
 }
 
