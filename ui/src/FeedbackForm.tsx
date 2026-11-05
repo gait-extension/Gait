@@ -4,7 +4,7 @@ import { PANEL_BG, BORDER, DIM, TEXT, UI_FONT } from './uiConstants';
 
 // TODO: swap for a real alias - anything baked into a published extension's bundled JS is
 // effectively public and harvestable.
-const FEEDBACK_EMAIL = 'richard.consiglio@21cs.com';
+const FEEDBACK_EMAIL = 'gait-discussion@lists.openmainframeproject.org';
 
 type FeedbackType = 'bug' | 'feature';
 

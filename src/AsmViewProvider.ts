@@ -193,6 +193,7 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
             dsectParsed: [],
             DClist: [],
             LogoUri: "",
+            CompanyLogoUri: "",
             hiStart: 0,
             hiEnd: 0,
             wasInRange: true,
@@ -215,6 +216,9 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
         const imageUri = this._view?.webview.asWebviewUri(logoPath);
         
         this.machineState.LogoUri = imageUri.toString();
+        // The 21CS logo on the welcome screen, from the same local graphics folder.
+        const companyLogoPath = vscode.Uri.joinPath(this._extensionUri, 'graphics', '21CS-logo.326ed230.png');
+        this.machineState.CompanyLogoUri = this._view.webview.asWebviewUri(companyLogoPath).toString();
 
         webviewView.webview.options = {
             // Allow scripts in the webview
@@ -236,7 +240,7 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
 			switch (data.type) {
                 case 'webview-ready':
                     {
-                        webviewView.webview.postMessage({ type: 'vm-init-logo', logoUri: this.machineState.LogoUri });
+                        webviewView.webview.postMessage({ type: 'vm-init-logo', logoUri: this.machineState.LogoUri, companyLogoUri: this.machineState.CompanyLogoUri });
                         if (this.loaded) {
                             this.updateUI();
                         }

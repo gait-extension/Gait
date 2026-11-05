@@ -48,7 +48,7 @@ export interface MachineStore {
     setMem: (page: number, idx: number, value: string) => void;
     setFieldValue: (address: number, dstype: string, bytelength: number, raw: string) => void;
     clearFunc: () => void;
-    setLogoUri: (uri: string) => void;
+    setLogoUri: (uri: string, companyUri?: string) => void;
 }
 
 const useMachineStore = create<MachineStore>((_set, get) => {
@@ -105,6 +105,7 @@ const useMachineStore = create<MachineStore>((_set, get) => {
             memory: new Memory(),
             DClist: [],
             LogoUri: '',
+            CompanyLogoUri: '',
             hiStart: 0,
             hiEnd: 0,
             wasInRange: true,
@@ -196,8 +197,9 @@ const useMachineStore = create<MachineStore>((_set, get) => {
             });
         }),
 
-        setLogoUri: setter((state, uri) => {
+        setLogoUri: setter((state, uri, companyUri) => {
             state.machine.LogoUri = uri;
+            if (companyUri !== undefined) state.machine.CompanyLogoUri = companyUri;
         }),
 
         setMem: setter((state, page, idx, value) => {

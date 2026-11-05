@@ -1,80 +1,62 @@
 # Gait
 
-This is the README for Gait, or the High Level Assembler Interpreter for VScode. 
-Please read the Docs if more detailed info is needed.
+Gait is a High Level Assembler (HLASM) interpreter for Visual Studio Code. It lets you write, run, step through and debug z/Architecture assembler inside VS Code, with no mainframe connection. Gait was previously called Forge.
+
+The reference for every supported instruction, including where Gait differs from real hardware, is in `supported_instructions.md`.
 
 ## Features
 
-Gait features that are currently available:
-
-• Most components of virtual machine:
-• Memory array
-• 15 general purpose registers
-• PSW
-• Array for parsed DSECT
-• Array for parsed CSECT
-• List of defined constants, variables and their offsets into virtual memory
-• Ability to print output to virtual SYSOUT
-• Various machine states to handle functions of the interpreter:
-• Running
-• Stopped
-• Serialize Message (for errors)
-• Reset
-• UI front-end with interactive registers, memory, and buttons to control machine state. All components
-of virtual machine are visible in the front-end for easier debugging and understanding of how your
-assembly affects the registers and memory.
-• DSECT and CSECT parser, and a pre-processor before execute step
-• Structure for breaking down each instruction, DC, and DS into component parts (operand, base reg,
-name, type, etc.)
-• 40 working instructions (31-bit)
-• Basic error messaging for common condition codes before and during execution
-• Simple .vsix install process (on Visual Studio Marketplace when generally available)
+- Run, step and step back through assembler, with breakpoints
+- Registers, PSW and condition code that you can edit before and during a run
+- A memory viewer (hex and character) and a fields view of DS, DC and DSECT storage, both editable
+- A machine code view showing what each instruction assembles to, at its address
+- CSECTs, DSECTs, `USING` and `DROP`, literals, and multiple CSECTs with branches between them
+- Fixed-point, compare, logical, shift and packed decimal instructions, and branching including extended mnemonics
+- Linkage with save areas, and the linkage stack with `BAKR` and `PR`
+- Character data held as EBCDIC, and real byte addresses
+- Program output from `WTO` in its own tab
+- A built-in form for reporting bugs and requesting features
+- An instruction reference that documents how each instruction differs from real hardware
 
 ## Requirements
 
-    "regex": "^6.0.1"
+Visual Studio Code 1.96 or later. Nothing else needs to be installed.
+
+## Installing
+
+Gait installs from a `.vsix` file. In VS Code, open the Extensions view, choose **Install from VSIX...** from the `...` menu, and pick the file. A Visual Studio Marketplace listing is planned.
 
 ## Extension Usage
 
-1. With an assembly file open, highlight an area, then right-click and select Load Assembly Code.
+1. Open an assembly file and highlight the code you want to run, then right-click and choose **Load Assembly Code**. With nothing highlighted, the whole file is loaded.
 
-The CSECT and DSECT prior to the highlighted code is processed, adding defined constants and
-storage to memory, and processing any adds or drops that may happen before the starting PSW in
-execution logic.
+   Gait processes the CSECTs, DSECTs, `USING` statements and storage that come before your selection, so addresses and base registers are set up the way your code expects. Execution starts at the first instruction in your selection.
 
-The front-end is opened by the extension, allowing you to see your selected code with an arrow
-indicating current working instruction.
+2. The Gait panel opens with your code, and an arrow marks the next instruction. The **Code** tab shows the source, **Object** shows the machine code, and **WTO** shows program output. Registers, the PSW and the condition code are shown alongside, and memory can be viewed as **Fields**, **Equates** or **JSON**.
 
-You are also able to see working memory (in JSON, Field, and Memory formats), registers, and Run,
-Step, Clear, and Switch to WTO buttons.
+3. To change a register or a memory value before running, edit it in the panel.
 
+4. Run the code with the buttons in the panel:
 
-2. If you want to change any register values before the program runs, set them in this front-end view.
+   - **Run** executes from the start of your selection until it reaches the end of the selection, returns, or hits a breakpoint. A branch to code outside the selection still runs.
+   - **Step** executes one instruction.
+   - **Step Back** undoes the last instruction.
+   - **Stop** halts a running program.
+   - **Clear** resets the machine.
 
+Registers, the PSW, the next-instruction arrow and memory update as the code runs. Anything the program writes with `WTO` appears in the **WTO** tab.
 
-3. To begin executing your code, click either Run or Step:
-
-Run
-Runs the entire highlighted section of code
-
-Step
-Executes one step
-
-Registers, PSW, current/next instruction pointer, and memory update live as either option executes.
-
-Note If a WTO is issued in the assembly code that is running, it appears in the WTO output tab.
-To view this tab, click Switch to WTO
-
-## Running in dev environment
+## Running in the development environment
 
 Run:
+
     npm install
 
-This will install dependencies for the extension and the ui/ sub-project. You can run ```npm run build``` to build both the UI and extension. In order to run the extension, press F5 to 
-open up the VS Code development host. 
+This installs the dependencies for the extension and the `ui/` sub-project. Run `npm run build` to build both the UI and the extension. To run the extension, press F5 to open the VS Code development host, which opens the `demo` folder of sample programs.
 
-In order to automatically update UI changes, run ```npm run watch-ui``` in a command line from the root project directory. Then press F5 to run the extension. UI changes will 
-automatically recompile, and should update in the development host automatically. 
+To have UI changes recompile automatically, run `npm run watch-ui` from the project's root directory in a command line, then press F5. UI changes recompile and should update in the development host on their own.
+
+See `CONTRIBUTING.md` for more.
 
 ## Known Issues
 
@@ -99,9 +81,9 @@ Licensed under the [Apache License, Version 2.0](https://www.apache.org/licenses
 
 ### 1.1.0
 
->4/16 Initial Test Pre-Release Build!
+>4/16 Initial Test Build!
 
-### 1.1.1 - 7/14/26 -Pre-Release Build 2! With a lot of small bug fixes and smaller file size.
+### 1.1.1 - 7/14/26 - Build 2! With a lot of small bug fixes and smaller file size.
 
 
 >#### New Features: 
@@ -119,7 +101,7 @@ Licensed under the [Apache License, Version 2.0](https://www.apache.org/licenses
 >- Memory change highlighting
 
 
-### 1.1.2 - 7/29/26 - Pre-Release Build 3! Many new features
+### 1.1.2 - 7/29/26 - Build 3! Many new features
 
 >#### New Features: 
 >- EBCDIC Translation: Machine now internally uses EBCDIC instead of ASCII, translating it before prints to handle X86 text
@@ -137,7 +119,7 @@ Licensed under the [Apache License, Version 2.0](https://www.apache.org/licenses
 >- Many small bugfixes
 
 
-### 1.1.3 - 8/12/26 - Pre-Release Build 4: Memory Build out, Machine Code, and More!
+### 1.1.3 - 8/12/26 - Build 4: Memory Build out, Machine Code, and More!
 
 >#### General: 
 >- Improved error messaging
@@ -193,7 +175,7 @@ Licensed under the [Apache License, Version 2.0](https://www.apache.org/licenses
 ---
 
 
-### 1.1.4 - 9/21/26 - Renamed to Gait
+### 1.2.0 - 11/5/26 - Renamed to Gait and released as open source
 
 >#### General:
 >- Forge is now **Gait**. The extension ID is now `21CS.gait`, so uninstall the old Forge extension before installing this one
@@ -201,4 +183,9 @@ Licensed under the [Apache License, Version 2.0](https://www.apache.org/licenses
 >- Released under the Apache License 2.0
 >- The description box on the bug report screen now starts at 4 lines tall instead of filling the panel
 >- Supported instructions reference trimmed and checked against the current instruction set
+>- The view in the panel is now titled "Gait"
+>
+>#### Bug fixes:
+>- Fixed the panel sometimes going blank after sitting unused. It now stays loaded while hidden, and shows a message if its page can't be loaded
+>- The welcome screen no longer describes the software as proprietary
 

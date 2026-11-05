@@ -4,6 +4,7 @@ import useMachineStore from './MachineStore';
 import { deserializeMachine } from '../../src/IMachineState';
 import VsCodeApi from './VsCodeApi';
 import RunScreen from './RunScreen';
+import { useLayoutEffect, useRef, useState } from 'react';
 
 
 const FLUID_UNIT = 'min(1vw, 2.2vh)';
@@ -35,7 +36,7 @@ export function App() {
                     }
                 case 'vm-init-logo':
                     {
-                        setLogoUri(message.logoUri);
+                        setLogoUri(message.logoUri, message.companyLogoUri);
                         break;
                     }
             }
@@ -54,6 +55,26 @@ export function App() {
 function WelcomeScreen() {
     let {machine} = useMachineStore();
     let LogoURI = machine?.LogoUri;
+    let CompanyLogoURI = machine?.CompanyLogoUri;
+
+    // The footer (21CS logo, version, license) stays pinned to the bottom-right corner, and the
+    // text above wraps around it. CSS can't float something to the BOTTOM of a box directly, so
+    // two right floats do it: an invisible zero-width one as tall as everything above the footer,
+    // then the footer itself, which can only sit below it. Text lines beside the footer get
+    // shorter automatically, and lines elsewhere keep their full width.
+    // The spacer's height needs the footer's height, which depends on the window size, so it is
+    // measured (and re-measured whenever it changes, such as when its logo finishes loading).
+    const footerRef = useRef<HTMLDivElement>(null);
+    const [footerHeight, setFooterHeight] = useState<number | null>(null);
+    useLayoutEffect(() => {
+        const footer = footerRef.current;
+        if (!footer) return;
+        const measure = () => setFooterHeight(Math.ceil(footer.getBoundingClientRect().height));
+        measure();
+        const observer = new ResizeObserver(measure);
+        observer.observe(footer);
+        return () => observer.disconnect();
+    }, []);
 
     return (
         <div
@@ -62,54 +83,55 @@ function WelcomeScreen() {
                 height: '100%',
                 background: 'black',
                 boxSizing: 'border-box',
-                position: 'relative',
                 overflow: 'hidden',
-                padding: fluid(20, 96)
+                padding: fluid(20, 96),
+                // How far the footer has always sat from the bottom edge.
+                paddingBottom: fluid(12, 64)
             }}>
-            <div
-                style={{
-                    display: 'flex',
-                    flexDirection: 'column',
-                    gap: fluid(8, 32)
-                }}>
+            <div style={{ position: 'relative', height: '100%' }}>
+                <div style={{ float: 'right', width: 0, height: footerHeight === null ? '100%' : `calc(100% - ${footerHeight}px)` }}/>
+                <div
+                    ref={footerRef}
+                    style={{
+                        float: 'right',
+                        clear: 'right',
+                        // Keeps wrapped text from touching the footer.
+                        marginLeft: fluid(12, 32),
+                        display: 'flex',
+                        flexDirection: 'column',
+                        alignItems: 'flex-end',
+                        gap: fluid(6, 14)
+                    }}>
+                    {CompanyLogoURI && (
+                        <img
+                            style={{ width: fluid(64, 130), height: 'auto', opacity: 0.7 }}
+                            src={CompanyLogoURI}
+                            alt="21CS Logo"
+                        />
+                    )}
+                    <div style={{ color: '#666666', fontSize: fluid(11, 16), fontFamily: 'Inter, sans-serif', fontWeight: '400', lineHeight: '1.4', textAlign: 'right' }}>
+                        Version 1.2.0<br/>
+                        Licensed under the Apache License 2.0
+                    </div>
+                </div>
 
-                <img src={LogoURI} alt="Gait Logo" style={{ width: fluid(40, 480), maxWidth: '100%', height: 'auto' }} />
+                {/* Plain blocks, not a flex column: lines of text only wrap around a float when
+                    their box isn't its own flex/block-formatting container. */}
+                <img src={LogoURI} alt="Gait Logo" style={{ display: 'block', width: fluid(40, 480), maxWidth: '100%', height: 'auto' }} />
 
-                <div style={{ color: 'white', fontSize: fluid(16, 34), fontFamily: 'Inter, sans-serif', fontWeight: '400', lineHeight: '1.4' }}>
+                <div style={{ marginTop: fluid(8, 32), color: 'white', fontSize: fluid(16, 34), fontFamily: 'Inter, sans-serif', fontWeight: '400', lineHeight: '1.4' }}>
                     Welcome to Gait, the High-level Assembler Interpreter for VScode!
                 </div>
 
-                <div style={{ display: 'flex', flexDirection: 'column', gap: fluid(6, 12) }}>
+                <div style={{ marginTop: fluid(8, 32) }}>
                     <div style={{ color: 'white', fontSize: fluid(13, 20), fontFamily: 'Inter, sans-serif', fontWeight: '800', letterSpacing: '0.05em' }}>
                         Start
                     </div>
-                    <div style={{ color: '#CCCCCC', fontSize: fluid(13, 20), fontFamily: 'Inter, sans-serif', fontWeight: '500', lineHeight: '1.5' }}>
+                    <div style={{ marginTop: fluid(6, 12), color: '#CCCCCC', fontSize: fluid(13, 20), fontFamily: 'Inter, sans-serif', fontWeight: '500', lineHeight: '1.5' }}>
                         Highlight a section of code, right-click the selection, and choose “<span style={{ color: 'white', fontWeight: '700' }}>Load Assembly Code</span>” from the context menu.
                     </div>
-                </div>
-            </div>
-
-            <div
-                style={{
-                    position: 'absolute',
-                    right: fluid(20, 96),
-                    bottom: fluid(12, 64),
-                    display: 'flex',
-                    flexDirection: 'column',
-                    alignItems: 'flex-end',
-                    gap: fluid(6, 14)
-                }}>
-                <img
-                    style={{ width: fluid(64, 130), height: 'auto', opacity: 0.7 }}
-                    src="https://cdn.nwe.io/files/x/9a/36/18c0753905389955eeef81d868eb.png"
-                    alt="21CS Logo"
-                />
-                <div style={{ color: '#666666', fontSize: fluid(11, 16), fontFamily: 'Inter, sans-serif', fontWeight: '400', lineHeight: '1.4', textAlign: 'right' }}>
-                    Pre-Release Version: 1.1.4<br/>
-                    21CS Proprietary Software
                 </div>
             </div>
         </div>
     );
 }
-

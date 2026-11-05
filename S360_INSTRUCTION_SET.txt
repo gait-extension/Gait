@@ -19,12 +19,12 @@ verified directly against src/execute.ts and src/CsectParser.ts/DsectParser.ts
 - not just what's parsed, but what actually DOES something when run. A few
 mnemonics are registered by the parser but have no case in execute.ts at all;
 those are marked with * and listed under Not Implemented, since running them
-silently does nothing (see also INSTRUCTIONS.md, which documents this same
+silently does nothing (see also supported_instructions.md, which documents this same
 gap for the interpreter's own non-S/360 mnemonics). This project also
 implements several mnemonics that are NOT part of real S/360 at all (AGR,
 LHI, WTO, STORAGE_OBTAIN, and the *GR 64-bit forms, among others) - those are
 intentionally excluded from this file, since it's scoped to real S/360
-hardware instructions; see INSTRUCTIONS.md for the full registered list.
+hardware instructions; see supported_instructions.md for the full registered list.
 
 Caveat on the SVC section specifically: SVC numbers are an OS/360 SUPERVISOR
 convention, not part of the hardware architecture, and the exact number-to-
@@ -235,5 +235,5 @@ STORAGE OBTAIN/RELEASE (double-  TITLE   Set the listing page title
                   (FREEMAIN) is accepted but is a pure no-op.
 
 * Registered/parses successfully but has no case in execute.ts - running it
-  is silently a no-op (PSW just advances). See INSTRUCTIONS.md for the same
+  is silently a no-op (PSW just advances). See supported_instructions.md for the same
   caveat applied to this project's own non-S/360 mnemonics.

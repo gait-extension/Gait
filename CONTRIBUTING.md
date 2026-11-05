@@ -30,6 +30,31 @@ If you add or change an instruction, update `src/suppportedInstructions.ts`, `sr
 
 Use the in-extension "Report a Bug / Request a Feature" screen, or include the assembly module that reproduces the problem along with what you expected to happen.
 
+## Sign off your commits (DCO)
+
+Gait uses the Developer Certificate of Origin (DCO) instead of a contributor license agreement. The full text is in the `DCO` file in the root of the repository. By signing off a commit, you certify that you wrote the contribution or otherwise have the right to submit it under the project's license.
+
+Every commit needs a `Signed-off-by` line with your real name and email address. Git adds it for you with the `-s` flag:
+
+```bash
+git commit -s -m "Describe your change"
+```
+
+That produces a line like this at the end of the commit message:
+
+```
+Signed-off-by: Your Name <you@example.com>
+```
+
+The name and email come from your Git configuration (`user.name` and `user.email`), so check that they are set the way you want them to appear.
+
+If you forgot to sign off:
+
+- For your most recent commit, run `git commit --amend -s --no-edit`.
+- For several commits, run `git rebase --signoff <base>`, where `<base>` is the commit before your first one.
+
+Commits without a sign-off may be sent back to be amended before they are merged.
+
 ## License
 
 Gait is licensed under the Apache License 2.0. By contributing, you agree that your contributions are licensed under the same terms (see section 5 of the license).
