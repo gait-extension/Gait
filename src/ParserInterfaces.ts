@@ -22,6 +22,9 @@ export interface Instruction {
     operands: Operand[];
     offset: number;
     bytelength: number; // necessary? Can be found in instruction.spec.format.length
+    // Set for the I/O macros (OPEN, CLOSE, GET, PUT), whose operands don't fit the normal operand
+    // types. See IoMacros.ts.
+    macro?: { kind: 'OPEN' | 'CLOSE' | 'GET' | 'PUT', modes?: ('INPUT' | 'OUTPUT' | 'EXTEND')[] };
 }
 
 /**

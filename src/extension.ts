@@ -10,7 +10,7 @@ export function activate(context: vscode.ExtensionContext) {
 
 	
 	// Set up initial webview for display, only says to highlight and pick an option
-    const provider = new AsmViewProvider(context.extensionUri);
+    const provider = new AsmViewProvider(context.extensionUri, context.workspaceState);
 	
     context.subscriptions.push(
 		vscode.window.registerWebviewViewProvider(AsmViewProvider.viewType, provider, {

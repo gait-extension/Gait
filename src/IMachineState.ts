@@ -55,6 +55,17 @@ export function deserializeMachine(json: string) {
     return state;
 }
 
+// A DCB found in the loaded code. Plain data for the DD screen, which lists each one's DD name so
+// it can be assigned a file.
+export interface DcbInfo {
+    label: string;
+    ddname: string;
+    csect: string;
+    recfm: string;
+    lrecl: number;
+    macrf: string[];
+}
+
 // One discovered CSECT's own code. Mirrors dsectParsed's per-DSECT array shape so the Code panel's
 // dropdown can enumerate these the way the Memory panel enumerates dsectParsed.
 export interface CsectSection {
@@ -179,6 +190,8 @@ interface IMachineState {
     // reached by a branch. The Code panel syntax-highlights these permanently, not just the queued
     // line.
     executedLines: number[];
+    // Every DCB macro in the loaded modules.
+    dcbs: DcbInfo[];
     equates: Record<string, number>;   //Symbol table built from `NAME EQU <number>` lines (see CsectParser's buildEquates)
     // Incremented once per "Load Assembly Code" (and Clear), regardless of whether the reloaded
     // code is identical to what was already loaded - rawCode alone can't signal that case, since

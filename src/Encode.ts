@@ -129,6 +129,7 @@ export function encodeInstruction(instr: Instruction, loadAddress: number): numb
             return [opcode >> 8, opcode & 0xFF];
         }
         case 'WTO':
+        case 'Macro-IO':
         case 'Macro-Obtain': {
             // Macro - its opcode IS the SVC it reduces to.
             return [opcode >> 8, opcode & 0xFF];

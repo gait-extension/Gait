@@ -5,6 +5,7 @@ import ALU, { ALUOp } from "./ALU";
 import { asciiToEbcdic, ebcdicToAscii } from "./Ebcdic";
 import { packDecimal, unpackDecimal, zonedToPacked, packedToZoned } from "./Packed";
 import { csectParser, computeCsectLayout } from "./CsectParser";
+import { datasets, DCB_EODAD, DCB_RECFM, RECFM_U } from "./Datasets";
 
 function baseDisplacement(machine: IMachineState, op: Operand) {
     let base = (op.baseReg === 'R0') ? 0 : Number(machine.registers[op.baseReg]);
@@ -730,6 +731,47 @@ export function execute(machine: IMachineState): boolean {
             idx = (idx + 1) % 16;
             offset += 4;
         }
+
+    } else if (instr === "OPEN" || instr === "CLOSE") {
+        // Every DCB in the statement's list is opened (or closed) in turn. R15 is the return code,
+        // 0 for success; a failure raises an ABEND instead, as OPEN does when a DD is missing.
+        const modes = machine.parsedCode[machine.psw].macro?.modes;
+        ops.forEach((operand, i) => {
+            const dcbAddress = baseDisplacement(machine, operand);
+            if (instr === "OPEN") datasets.open(machine.memory, dcbAddress, modes?.[i] ?? 'INPUT');
+            else datasets.close(machine.memory, dcbAddress);
+        });
+        machine.registers.R15 = 0n;
+
+    } else if (instr === "GET") {
+        // GET dcb,area copies the next record into area (move mode); GET dcb leaves it in the
+        // DCB's buffer (locate mode). Either way R1 comes back holding the buffer's address.
+        const dcbAddress = baseDisplacement(machine, op1);
+        const areaAddress = ops.length > 1 ? baseDisplacement(machine, op2) : undefined;
+        const record = datasets.get(machine.memory, dcbAddress, areaAddress);
+        if (record === null) {
+            // End of data: control passes to the routine the DCB's EODAD names.
+            // The word starting one byte before DCBEODAD holds the routine's address.
+            const eodad = Number(machine.memory.readFullword(dcbAddress + DCB_EODAD - 1));
+            if (eodad === 0) {
+                throw new Error("ABEND S001. End of data reached and the DCB has no EODAD routine.");
+            }
+            machine.psw = resolveBranchTarget(machine, eodad);
+            machine.didJump = true;
+        } else {
+            machine.registers.R1 = BigInt(record.address);
+            // Undefined-format records have no length field, so it comes back in R0.
+            if ((Number(machine.memory.readByte(dcbAddress + DCB_RECFM)) & 0xC0) === RECFM_U) {
+                machine.registers.R0 = BigInt(record.length);
+            }
+        }
+
+    } else if (instr === "PUT") {
+        // PUT dcb,area writes the record in area (move mode). PUT dcb hands back the DCB's buffer in
+        // R1 for the program to fill, and that record is written by the next PUT or the CLOSE.
+        const dcbAddress = baseDisplacement(machine, op1);
+        const areaAddress = ops.length > 1 ? baseDisplacement(machine, op2) : undefined;
+        machine.registers.R1 = BigInt(datasets.put(machine.memory, dcbAddress, areaAddress));
 
     } else if (instr === "STORAGE_OBTAIN") {
         // Returns the address in R1, per STORAGE OBTAIN convention. If the length matches an

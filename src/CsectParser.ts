@@ -14,6 +14,8 @@ import IMachineState, { RegisterName } from './IMachineState'; //Import the regi
 import { asciiToEbcdic } from './Ebcdic';
 import { dsect_parser } from './DsectParser';
 import { packDecimal } from './Packed';
+import { DCB_LENGTH, DcbSpec } from './Datasets';
+import { IO_MACROS, IO_MACRO_LENGTH, MacroInfo, operandField, parseCloseOperands, parseDcb, parseGetPutOperands, parseOpenOperands, statementParts } from './IoMacros';
 
 // Statements that generate nothing and so never advance the location counter. Everything else
 // either encodes an instruction (advancing by its format's length) or reserves storage (DS/DC,
@@ -95,6 +97,8 @@ export interface CsectLayout {
     literals: Map<string, LiteralEntry>;
     codeLength: number;
     totalLength: number;
+    // DCB macros in this CSECT: where each sits (relative to the CSECT's start) and its keywords.
+    dcbs: { spec: DcbSpec, offset: number }[];
 }
 
 // FIRST PASS over one CSECT: walk every statement, advancing a location counter, recording where
@@ -106,6 +110,7 @@ export function computeCsectLayout(codeSegment: string[]): CsectLayout {
     const labelOffsets = new Map<string, number>();
     const selfStorageFields: DSinterface[] = [];
     const literals = new Map<string, LiteralEntry>();
+    const dcbs: { spec: DcbSpec, offset: number }[] = [];
     let locationCounter = 0;
     let codeLength = 0;
 
@@ -136,6 +141,9 @@ export function computeCsectLayout(codeSegment: string[]): CsectLayout {
         const instr = tokens[1];
         if (!instr) continue;
 
+        // A DCB is built on a fullword boundary, ahead of the label it names.
+        if (instr === 'DCB') locationCounter = (locationCounter + 3) & ~3;
+
         lineOffsets.set(i, locationCounter);
         // A label takes the counter's CURRENT value, before this statement advances it - so
         // `MAIN DS 0H` names the instruction after it and `SAVE DS 18F` names its own bytes. EQU is
@@ -158,6 +166,18 @@ export function computeCsectLayout(codeSegment: string[]): CsectLayout {
         }
 
         if (NO_CODE_DIRECTIVES.has(instr)) continue;
+
+        if (instr === 'DCB') {
+            // The macro expands to a whole control block. A statement that doesn't parse still
+            // takes the space, so every address after it stays right; the second pass reports it.
+            const spec = parseDcb(label ?? '', tokens[2] ?? '');
+            if (typeof spec !== 'string') {
+                dcbs.push({ spec, offset: locationCounter });
+                selfStorageFields.push({ Name: spec.label, DStype: 'DCB', bytelength: DCB_LENGTH, multiplier: 1, length: DCB_LENGTH, offset: locationCounter, isDC: false });
+            }
+            locationCounter += DCB_LENGTH;
+            continue;
+        }
 
         if (instr === 'DS' || instr === 'DC') {
             // A CSECT's storage declarations use the same syntax as a DSECT's, so reuse its parser
@@ -185,7 +205,7 @@ export function computeCsectLayout(codeSegment: string[]): CsectLayout {
     // pool at the end of the section, as HLASM does.
     writeLiteralPool();
 
-    return { lineOffsets, labelOffsets, selfStorageFields, literals, codeLength, totalLength: locationCounter };
+    return { lineOffsets, labelOffsets, selfStorageFields, literals, codeLength, totalLength: locationCounter, dcbs };
 }
 
 // Resolves a register operand TOKEN to its numeric index (0-15) the way real HLASM determines a
@@ -354,6 +374,31 @@ export function csectParser(preCode: string[], codeSegment: string[], machineSta
             // Skip comments
             continue;
         }
+        // DCB, OPEN, CLOSE, GET and PUT have operand syntax codeLineRegex can't read, so they're
+        // handled from the raw statement.
+        const statement = statementParts(thisLine);
+        if (statement && statement.instr === 'DCB') {
+            // Already laid out by the first pass; only a malformed one needs reporting here.
+            const spec = parseDcb(statement.label, operandField(statement.rest));
+            if (typeof spec === 'string') {
+                inError = 1;
+                errorLine = i+1;
+                showError(new Error(`Line ${errorLine}: ${spec}`));
+            }
+            continue;
+        }
+        if (statement && IO_MACROS.has(statement.instr)) {
+            const built = buildIoMacro(statement.instr as MacroInfo['kind'], statement.label, operandField(statement.rest), thisLine, i, machineState, curUsings, equates, csectAddresses, layout, loadAddress);
+            if (typeof built === 'string') {
+                inError = 1;
+                errorLine = i+1;
+                showError(new Error(`Line ${errorLine}: ${built}`));
+            } else {
+                parsedCodeLines.push(built);
+            }
+            continue;
+        }
+
         // Match to see if code line is valid
         let parsedStrs = thisLine.match(codeLineRegex);
         if(!parsedStrs){
@@ -591,6 +636,58 @@ export function csectParser(preCode: string[], codeSegment: string[], machineSta
         showError(new Error("Errors found in code. Affected lines were skipped."));
     }
     return { parsedCode: parsedCodeLines, equates };
+}
+
+// Builds one OPEN/CLOSE/GET/PUT statement into an Instruction, or returns a message describing
+// what's wrong with it. Every DCB or area operand is resolved like any other storage operand, so
+// a name, a D(B) address, or a register holding the address (`(R5)`) all work.
+function buildIoMacro(kind: MacroInfo['kind'], label: string, operands: string, rawCode: string, lineIndex: number, machineState: IMachineState, curUsings: UsingEntry[], equates: Map<string, number>, csectAddresses: Map<string, number>, layout: CsectLayout, loadAddress: number): Instruction | string {
+    const symbols: SymbolContext = { layout, loadAddress };
+    let dcbTexts: string[];
+    let areaText: string | undefined;
+    let modes: MacroInfo['modes'];
+
+    if (kind === 'OPEN') {
+        const parsed = parseOpenOperands(operands);
+        if (typeof parsed === 'string') return parsed;
+        dcbTexts = parsed.dcbs;
+        modes = parsed.modes;
+    } else if (kind === 'CLOSE') {
+        const parsed = parseCloseOperands(operands);
+        if (typeof parsed === 'string') return parsed;
+        dcbTexts = parsed;
+    } else {
+        const parsed = parseGetPutOperands(operands);
+        if (typeof parsed === 'string') return `${kind}: ${parsed}`;
+        dcbTexts = [parsed.dcb];
+        areaText = parsed.area;
+    }
+
+    const parsedOperands: Operand[] = [];
+    for (const text of [...dcbTexts, ...(areaText === undefined ? [] : [areaText])]) {
+        const isDcbOperand = parsedOperands.length < dcbTexts.length;
+        // A plain name for a DCB has to be one this CSECT defines. Anything else would read an
+        // unrelated storage field as if it were a control block.
+        if (isDcbOperand && /^\w+$/.test(text) && !layout.dcbs.some(d => d.spec.label === text)) {
+            return `'${text}' is not a DCB defined in this CSECT.`;
+        }
+        const operand = parseOperand(text, machineState, curUsings, equates, 'base-displacement-length', csectAddresses, symbols);
+        // A name that isn't any known symbol comes back as a bare label (constStr) with no address.
+        if (!operand || (operand.constStr !== undefined && operand.baseReg === 'R0' && operand.displacement === 0)) {
+            return `'${text}' is not a defined storage field.`;
+        }
+        parsedOperands.push(operand);
+    }
+
+    const macro: MacroInfo = { kind, ...(modes ? { modes } : {}) };
+    return {
+        codeLine: { lineNum: lineIndex, label, operation: kind, operands, rawCode },
+        spec: getInstruction(kind),
+        operands: parsedOperands,
+        offset: layout.lineOffsets.get(lineIndex) ?? 0,
+        bytelength: IO_MACRO_LENGTH,
+        macro,
+    };
 }
 
 // The enclosing CSECT's first-pass result, for turning a bare symbol into a real address.

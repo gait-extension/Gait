@@ -8,6 +8,7 @@ import Memory from '../../src/Memory';
 import { asciiToEbcdic, ebcdicToAscii } from '../../src/Ebcdic';
 import { packDecimal, unpackDecimal } from '../../src/Packed';
 import FeedbackButton from './FeedbackForm';
+import { DdView } from './DdScreen';
 import { PANEL_BG, BORDER, DIM, TEXT, MONO, UI_FONT } from './uiConstants';
 
 const TABLE_HEADER_BG = '#252526';
@@ -538,7 +539,7 @@ function fuzzyMatches(query: string, text: string): boolean {
 function CodePanel() {
     const { machine, switchCsect } = useMachineStore();
     const { accentColor, accentTextColor } = useThemeStore();
-    const [tab, setTab] = useState<'CODE' | 'WTO' | 'OBJECT'>('CODE');
+    const [tab, setTab] = useState<'CODE' | 'WTO' | 'OBJECT' | 'DD'>('CODE');
     // Which CSECT the Object tab is LOOKING at - its own state, not activeCsectIndex, so inspecting
     // a section never disturbs which one executes. Seeded from the active one.
     const [objectCsectIndex, setObjectCsectIndex] = useState(machine.activeCsectIndex);
@@ -583,6 +584,10 @@ function CodePanel() {
         if (tab === 'WTO') setSeenWtoLength(machine.wto.length);
     }, [tab, machine.wto.length]);
     const hasNewWto = machine.wto.length > seenWtoLength;
+    // A DD name the loaded code uses but nothing is assigned to yet - OPEN would abend on it, so the
+    // DD tab flags it.
+    const { dd } = useMachineStore();
+    const hasUnassignedDd = (machine.dcbs ?? []).some(dcb => !dd.mappings.some(m => m.ddname === dcb.ddname && m.path));
 
     // Trailing whitespace is meaningless visually but, since it renders with `white-space: pre`,
     // it still pads out the row's content width - which was forcing a horizontal scrollbar with
@@ -666,6 +671,7 @@ function CodePanel() {
                 <TabButton label="Code" active={tab === 'CODE'} onClick={() => setTab('CODE')}/>
                 <TabButton label="Object" active={tab === 'OBJECT'} onClick={() => setTab('OBJECT')}/>
                 <TabButton label="WTO" active={tab === 'WTO'} onClick={() => setTab('WTO')} dot={hasNewWto}/>
+                <TabButton label="DD" active={tab === 'DD'} onClick={() => setTab('DD')} dot={hasUnassignedDd}/>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginLeft: 'auto' }}>
                     {/* Hidden on the Object tab, which has its own selector for VIEWING a section -
                         this one changes what EXECUTES, and two side by side invite confusion. */}
@@ -742,6 +748,8 @@ function CodePanel() {
                         : <EmptyState text="No code loaded"/>)
                     : tab === 'OBJECT'
                         ? <ObjectView machine={machine} csectIndex={objectCsectIndex} onSelectCsect={setObjectCsectIndex}/>
+                        : tab === 'DD'
+                        ? <DdView/>
                         : <pre style={{ margin: 0, color: 'white', fontFamily: MONO, fontSize: 12, whiteSpace: 'pre-wrap' }}>{machine.wto || ''}</pre>
                 }
             </PanelBody>

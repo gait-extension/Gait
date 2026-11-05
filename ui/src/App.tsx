@@ -16,7 +16,7 @@ function fluid(minPx: number, maxPx: number) {
 }
 
 export function App() {
-    const { loaded, updateFromExtension, stopFromExtension, setLogoUri } = useMachineStore();
+    const { loaded, updateFromExtension, stopFromExtension, setLogoUri, setDdState } = useMachineStore();
 
     once(() => {
         window.addEventListener('message', event => {
@@ -36,6 +36,11 @@ export function App() {
                 case 'vm-init-logo':
                     {
                         setLogoUri(message.logoUri);
+                        break;
+                    }
+                case 'dd-state':
+                    {
+                        setDdState({ baseDir: message.baseDir ?? '', mappings: message.mappings ?? [] });
                         break;
                     }
             }

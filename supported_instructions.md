@@ -4,7 +4,7 @@ Every mnemonic registered in `src/suppportedInstructions.ts`. Each entry gives t
 
 ## How to read this
 
-- **Format** names that start with an IBM designation (RX-a, RX-b, RR, RRE, SS-a, SS-b, RI-a, RIL-a, RXY-a, RS-a, E) match the real format. `RX-b-ext` is RX-b with the condition mask supplied by the mnemonic instead of an operand (the extended branch mnemonics). `E` has no operands. `SS-a` is the real SS-1 shape (one shared length: MVC, XC, CLC) and `SS-b` is SS-2 (two lengths: the packed-decimal instructions). **My-Branch**, **My-Jump**, **WTO**, **Macro-Obtain** and **Dummy** are not IBM formats. They are custom shapes for this interpreter's label-based control flow and I/O.
+- **Format** names that start with an IBM designation (RX-a, RX-b, RR, RRE, SS-a, SS-b, RI-a, RIL-a, RXY-a, RS-a, E) match the real format. `RX-b-ext` is RX-b with the condition mask supplied by the mnemonic instead of an operand (the extended branch mnemonics). `E` has no operands. `SS-a` is the real SS-1 shape (one shared length: MVC, XC, CLC) and `SS-b` is SS-2 (two lengths: the packed-decimal instructions). **My-Branch**, **My-Jump**, **WTO**, **Macro-Obtain**, **Macro-IO** and **Dummy** are not IBM formats. They are custom shapes for this interpreter's label-based control flow and I/O.
 - **Operands** are always required. Optional operands aren't supported.
 - Each CSECT is loaded into one contiguous block of memory: its instructions, then its DS/DC storage and literal pool. Register-visible addresses are real byte addresses (return addresses from BAL/BALR/BAS/BASR, `LA reg,LABEL`, a bare CSECT name), and register branches (BR, BASR, BCR, BCTR) resolve them back to an instruction. The PSW itself is an index into the parsed-instruction array, and J/JZ/JNZ and BAS still find their target by label name.
 - The interpreter has no interrupts, storage protection, or access registers.
@@ -575,6 +575,54 @@ Each mask and the condition codes it selects. Paired mnemonics share a mask: CC 
 | **Implementation notes** | Real extended mnemonic for `BRC 7,addr`, encoded as `A7 74`. Target found by label lookup, like `J` |
 
 ---
+
+## Sequential Datasets (QSAM)
+
+Programs can read and write local files with the usual QSAM macros. The **DD** tab (next to Code, Object and WTO) assigns each DD name a file. DD names used by the loaded code's DCBs are listed automatically, and others can be added by hand. Assignments are saved per workspace, and a relative path is taken from the workspace folder.
+
+Each line of the file is one record. Records are converted between ASCII (in the file) and EBCDIC (in memory). For fixed formats a short line is padded with blanks to LRECL and a long one is truncated. Variable records carry the usual 4-byte RDW. When a program writes a record, trailing blanks are dropped so the file stays readable.
+
+The macros are written in the normal form (`OPEN (INFILE,(INPUT),OUTFILE,(OUTPUT))`, `GET INFILE,AREA`, and so on). A DCB or area can be a label or `(reg)`, and a statement can continue onto the next line with a character in column 72. There is no `MF=` list form, no BSAM (`READ`/`WRITE`/`CHECK`), and only sequential (`DSORG=PS`) datasets. PDS and PDSE members are not supported yet.
+
+#### `DCB` — Data Control Block
+| | |
+|---|---|
+| **Format** | Macro-IO (custom, builds data) |
+| **Operands** | `DDNAME=`, `DSORG=PS`, `MACRF=`, `RECFM=`, `LRECL=`, `BLKSIZE=`, `EODAD=`, `SYNAD=`. Other keywords (`BUFNO=`, `EXLST=`, ...) are accepted and ignored. The label and `DDNAME=` are required |
+| **Function** | Builds a 96-byte control block in the CSECT's storage, on a fullword boundary. Fills in DSORG (+26), RECFM (+36), DDNAME (+40), BLKSIZE (+62), LRECL (+82) and the EODAD (+32) and SYNAD (+56) routine addresses, using the real QSAM offsets |
+| **Implementation notes** | MACRF is read but not laid out in the block, since GET and PUT behavior comes from the statements themselves. EODAD and SYNAD hold a full 32-bit address in their word, because a CSECT loads above what 24 bits can address. A DCBD mapping is not generated, so fields can only be read by offset |
+
+#### `OPEN` — Open Data Set
+| | |
+|---|---|
+| **Format** | Macro-IO (custom) |
+| **Operands** | A list of DCBs, each optionally followed by a mode: `(INPUT)`, `(OUTPUT)` or `(EXTEND)`. INPUT is the default |
+| **Function** | Opens the file assigned to each DCB's DD name. INPUT reads the file. OUTPUT replaces its contents. EXTEND adds to the end. Sets R15 to 0 and the open flag in the DCB. RECFM and LRECL that the DCB left blank are filled from the DD tab, or default to FB and 80, and are written back into the DCB |
+| **Implementation notes** | A DD name with no file assigned abends S013, and an input file that can't be read abends S213. Opening a DCB that is already open does nothing. UPDAT, INOUT and RDBACK are not supported. The file isn't written until CLOSE, or until the program ends |
+
+#### `CLOSE` — Close Data Set
+| | |
+|---|---|
+| **Format** | Macro-IO (custom) |
+| **Operands** | A list of DCBs. Empty slots and options such as `LEAVE` are skipped |
+| **Function** | Closes each DCB and writes any output to its file. Clears the open flag and sets R15 to 0 |
+| **Implementation notes** | Closing a DCB that isn't open does nothing. Datasets still open when the program ends, or abends, are closed automatically. Stepping back over a CLOSE reopens the dataset in memory, and closing again rewrites the whole file, so the result is the same |
+
+#### `GET` — Get Record
+| | |
+|---|---|
+| **Format** | Macro-IO (custom) |
+| **Operands** | op1: DCB; op2 (optional): area |
+| **Function** | Reads the next record. With an area (move mode) the record is copied there. Without one (locate mode) it stays in the DCB's buffer. In both cases R1 comes back holding the buffer's address. For RECFM=U the record length is returned in R0 |
+| **Implementation notes** | At end of data, control goes to the DCB's EODAD routine. With no EODAD it abends S001. A DCB that isn't open, or is open for output, abends S002. Move or locate mode is decided by whether an area is given, not by the DCB's MACRF |
+
+#### `PUT` — Put Record
+| | |
+|---|---|
+| **Format** | Macro-IO (custom) |
+| **Operands** | op1: DCB; op2 (optional): area |
+| **Function** | Writes a record. With an area (move mode) the record is taken from there. Without one (locate mode) R1 is set to the DCB's buffer, which starts out blank, and the program fills it. That record is written by the next PUT or the CLOSE |
+| **Implementation notes** | Fixed records use LRECL bytes from the area. Variable records use the length in the RDW. Undefined records use the DCB's LRECL field. Putting to a DCB that isn't open, or is open for input, abends S002 |
 
 ## I/O and Directives
 

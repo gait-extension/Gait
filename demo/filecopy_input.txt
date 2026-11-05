@@ -1,0 +1,4 @@
+FIRST RECORD
+SECOND RECORD
+This one has lower case letters
+LAST RECORD

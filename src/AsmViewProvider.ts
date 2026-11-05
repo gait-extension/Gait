@@ -7,6 +7,10 @@ import { encodeInstruction } from './Encode';
 import { execute, resetExecutionState } from './execute';
 import { DCinterface, DSinterface, Instruction } from "./ParserInterfaces";
 import { off } from 'process';
+import * as fs from 'fs';
+import * as path from 'path';
+import { datasets, DdMapping, writeDcb } from './Datasets';
+import { joinContinuations } from './IoMacros';
 import { editorHighlight } from './execute';
 
 // A fresh, all-zero register file, derived from RegisterNames so it can't drift out of sync with it.
@@ -39,12 +43,17 @@ interface MachineSnapshot {
     // BAKR pushes and PR pops during a run, so stepping back has to restore the stack too - or an
     // undone BAKR would leave its entry behind for a later PR to return through.
     linkageStack: LinkageStackEntry[];
+    // Where each open dataset's read position and output had got to (see DatasetManager.snapshot).
+    datasets: ReturnType<typeof datasets.snapshot>;
 }
 
 // Caps how many instructions "Step Back" can undo - mostly a safety net against unbounded memory
 // growth if a buggy test program loops for a very long time under Run, not a limit anyone's
 // likely to actually hit while debugging by hand.
 const MAX_STEP_HISTORY = 1000;
+
+// Where the DD tab's assignments live in the workspace state.
+const DD_STATE_KEY = 'gait.ddMappings';
 
 // Minimum gap between webview updates during a continuous Run. One per instruction floods the
 // webview's message queue on a fast loop, so the extension finishes long before the webview drains
@@ -122,6 +131,7 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
             lastHighlightedLine: this.machineState.lastHighlightedLine,
             executedLines: [...this.machineState.executedLines],
             linkageStack: this.machineState.linkageStack.map(e => ({ returnAddress: e.returnAddress, registers: { ...e.registers } })),
+            datasets: datasets.snapshot(),
         });
         if (this.stepHistory.length > MAX_STEP_HISTORY) {
             this.stepHistory.shift();
@@ -146,6 +156,7 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
         this.machineState.lastHighlightedLine = snapshot.lastHighlightedLine;
         this.machineState.executedLines = snapshot.executedLines;
         this.machineState.linkageStack = snapshot.linkageStack.map(e => ({ returnAddress: e.returnAddress, registers: { ...e.registers } }));
+        datasets.restore(snapshot.datasets);
 
         this.touchedRegisters.clear();
         for (const reg of snapshot.touchedRegisters) {
@@ -168,7 +179,12 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
         this.updateUI();
     }
 
-    constructor(private readonly _extensionUri: vscode.Uri) {
+    // DD name -> file assignments from the DD tab, kept per workspace.
+    private ddMappings: DdMapping[] = [];
+
+    constructor(private readonly _extensionUri: vscode.Uri, private readonly _state?: vscode.Memento) {
+        this.ddMappings = this._state?.get<DdMapping[]>(DD_STATE_KEY) ?? [];
+        this.syncDatasets();
         this.running = false;
         this.loaded = false;
         this.touchedRegisters = new Set();
@@ -198,9 +214,77 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
             wasInRange: true,
             lastHighlightedLine: -1,
             executedLines: [],
+            dcbs: [],
             equates: {},
             loadCount: 0,
         };
+    }
+
+    // Hands the DD assignments (and the folder relative paths resolve against) to the dataset
+    // manager, which is what OPEN actually consults.
+    private syncDatasets() {
+        datasets.setBaseDir(vscode.workspace.workspaceFolders?.[0]?.uri.fsPath);
+        datasets.setMappings(this.ddMappings);
+    }
+
+    // Sends the DD tab what it shows: each assignment plus where it resolves to and whether that
+    // file exists right now.
+    private postDdState() {
+        const baseDir = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath ?? '';
+        this._view?.webview.postMessage({
+            type: 'dd-state',
+            baseDir,
+            mappings: this.ddMappings.map(m => {
+                const resolved = m.path ? datasets.resolvePath(m.path) : '';
+                return { ...m, resolved, exists: resolved !== '' && fs.existsSync(resolved) };
+            }),
+        });
+    }
+
+    private async saveDdMappings(mappings: DdMapping[]) {
+        this.ddMappings = mappings
+            .filter(m => m.ddname && m.ddname.trim() !== '')
+            .map(m => ({
+                ddname: m.ddname.trim().toUpperCase().slice(0, 8),
+                path: (m.path ?? '').trim(),
+                ...(m.recfm ? { recfm: m.recfm.toUpperCase() } : {}),
+                ...(m.lrecl && m.lrecl > 0 ? { lrecl: Math.floor(m.lrecl) } : {}),
+            }));
+        this.syncDatasets();
+        await this._state?.update(DD_STATE_KEY, this.ddMappings);
+        this.postDdState();
+    }
+
+    // File dialog for one DD's row: Browse picks an existing file, New names one to be created.
+    private async browseDd(ddname: string, kind: 'open' | 'save') {
+        const baseDir = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+        const defaultUri = baseDir ? vscode.Uri.file(baseDir) : undefined;
+        const label = `Use for ${ddname}`;
+        const picked = kind === 'save'
+            ? await vscode.window.showSaveDialog({ defaultUri, saveLabel: label })
+            : (await vscode.window.showOpenDialog({ defaultUri, canSelectMany: false, openLabel: label }))?.[0];
+        if (!picked) return;
+
+        // Kept relative when it's inside the workspace, so the assignment survives the folder
+        // moving.
+        let chosen = picked.fsPath;
+        if (baseDir) {
+            const relative = path.relative(baseDir, chosen);
+            if (relative && !relative.startsWith('..') && !path.isAbsolute(relative)) chosen = relative;
+        }
+        const next = this.ddMappings.map(m => ({ ...m }));
+        const existing = next.find(m => m.ddname === ddname);
+        if (existing) existing.path = chosen;
+        else next.push({ ddname, path: chosen });
+        await this.saveDdMappings(next);
+    }
+
+    // The program ended, or abended: close whatever it left open, which writes its output files.
+    private finishDatasets() {
+        for (const problem of datasets.closeAll(this.machineState.memory)) {
+            this.displayError(new Error(problem));
+        }
+        this.postDdState();
     }
 
     public resolveWebviewView(
@@ -237,6 +321,7 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
                 case 'webview-ready':
                     {
                         webviewView.webview.postMessage({ type: 'vm-init-logo', logoUri: this.machineState.LogoUri });
+                        this.postDdState();
                         if (this.loaded) {
                             this.updateUI();
                         }
@@ -306,6 +391,8 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
                         this.machineState.dsectParsed.splice(0, this.machineState.dsectParsed.length); //Clear the allocated labeles within the DSECT.
 
                         this.machineState.equates = {};    //Clear the equate symbol table.
+                        this.machineState.dcbs = [];    //No DCBs left to assign files to.
+                        datasets.reset();    //Open datasets belonged to the run being thrown away.
 
                         this.stepHistory = [];    //Nothing left to step back into once everything's been reset.
 
@@ -329,6 +416,21 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
                         this.running = false;
                         break;
                     }
+                case 'dd-request':
+                    {
+                        this.postDdState();
+                        break;
+                    }
+                case 'dd-save':
+                    {
+                        await this.saveDdMappings(data.mappings ?? []);
+                        break;
+                    }
+                case 'dd-browse':
+                    {
+                        await this.browseDd(String(data.ddname ?? ''), data.kind === 'save' ? 'save' : 'open');
+                        break;
+                    }
                 case 'set-breakpoints':
                     {
                         this.breakpoints = new Set(data.lines);
@@ -350,6 +452,7 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
         this.machineState.linkageStack = [];
         this.machineState.loadCount++;
         this.stepHistory = [];
+        datasets.reset();
         try {
             this.interpret_dsect();
         } catch (e) {
@@ -360,7 +463,11 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
 
         const moduleLines = get_entire_module().split("\n");
         this.machineState.moduleText = moduleLines.join("\n");
-        const regions = findCsectRegions(moduleLines);
+        // What the parser reads: continued statements (a DCB spread over several lines) joined
+        // onto their first line. Line count is unchanged, so every line number still matches
+        // moduleLines, which is what's displayed.
+        const parseLines = joinContinuations(moduleLines);
+        const regions = findCsectRegions(parseLines);
         const selectedRange = get_selected_line_range();
         const overlapsSelection = (region: CsectRegion) =>
             !selectedRange || (region.startLine <= selectedRange.end && region.endLine > selectedRange.start);
@@ -368,8 +475,8 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
 
         this.discoveredCsects = keptRegions.map(region => ({
             name: region.name,
-            preCodeLines: moduleLines.slice(0, region.startLine),
-            codeSegmentLines: moduleLines.slice(region.startLine, region.endLine),
+            preCodeLines: parseLines.slice(0, region.startLine),
+            codeSegmentLines: parseLines.slice(region.startLine, region.endLine),
             csectStartLine: region.startLine,
             csectEndLine: region.endLine,
             // Clamped to the CSECT's bounds, so a selection past either edge (or none at all)
@@ -391,6 +498,32 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
         layouts.forEach((layout, i) => {
             for (const literal of layout.literals.values()) {
                 literal.bytes.forEach((byte, k) => this.machineState.memory.writeByte(loadAddresses[i] + literal.offset + k, byte));
+            }
+        });
+
+        // Build each DCB into its CSECT's storage, and list them for the DD tab.
+        this.machineState.dcbs = [];
+        layouts.forEach((layout, i) => {
+            const labelAddress = (label: string, dcbLabel: string, keyword: string): number => {
+                if (!label) return 0;
+                const offset = layout.labelOffsets.get(label);
+                if (offset === undefined) {
+                    this.displayError(new Error(`DCB ${dcbLabel}: ${keyword} routine '${label}' was not found in this CSECT.`));
+                    return 0;
+                }
+                return loadAddresses[i] + offset;
+            };
+            for (const dcb of layout.dcbs) {
+                writeDcb(this.machineState.memory, loadAddresses[i] + dcb.offset, dcb.spec,
+                    labelAddress(dcb.spec.eodad, dcb.spec.label, 'EODAD'), labelAddress(dcb.spec.synad, dcb.spec.label, 'SYNAD'));
+                this.machineState.dcbs.push({
+                    label: dcb.spec.label,
+                    ddname: dcb.spec.ddname,
+                    csect: this.discoveredCsects[i].name || UNNAMED_CSECT_LABEL,
+                    recfm: dcb.spec.recfm,
+                    lrecl: dcb.spec.lrecl,
+                    macrf: dcb.spec.macrf,
+                });
             }
         });
 
@@ -568,6 +701,7 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
     // execute()'s postamble handles the normal end-of-range case itself, so this mainly covers the
     // rarer paths that return false without doing so (a crash, or psw already invalid on entry).
     private resetPswToStart() {
+        this.finishDatasets();
         this.machineState.psw = this.machineState.initialPsw;
         this.machineState.wasInRange = true;
         this.machineState.lastHighlightedLine = this.machineState.parsedCode[this.machineState.initialPsw]?.codeLine.lineNum ?? -1;
@@ -666,6 +800,7 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
             }
         } catch (e) {
             this.displayError(e as Error);
+            this.finishDatasets();
         }
 
 

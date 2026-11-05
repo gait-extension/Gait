@@ -15,6 +15,7 @@ Gait features that are currently available:
 • Array for parsed CSECT
 • List of defined constants, variables and their offsets into virtual memory
 • Ability to print output to virtual SYSOUT
+• Sequential file I/O with DCB, OPEN, GET, PUT and CLOSE. The DD tab assigns each DD name to a file on your computer
 • Various machine states to handle functions of the interpreter:
 • Running
 • Stopped

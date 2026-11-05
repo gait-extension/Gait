@@ -7,8 +7,31 @@ import Memory from '../../src/Memory';
 import { asciiToEbcdic } from '../../src/Ebcdic';
 import useBreakpointStore from "./BreakpointStore";
 
+// One DD name's assignment, as the DD tab edits it and the extension stores it. `resolved` and
+// `exists` are filled in by the extension when it reports state back.
+export interface DdRow {
+    ddname: string;
+    path: string;
+    recfm?: string;
+    lrecl?: number;
+    resolved?: string;
+    exists?: boolean;
+}
+
+export interface DdState {
+    // The folder relative paths are taken from (the workspace folder), if one is open.
+    baseDir: string;
+    mappings: DdRow[];
+}
+
 export interface MachineStore {
     loaded: boolean;
+    // DD name -> file assignments for the DD tab. Owned by the extension (kept per workspace), so
+    // this only mirrors what it last reported.
+    dd: DdState;
+    setDdState: (state: DdState) => void;
+    saveDd: (mappings: DdRow[]) => void;
+    browseDd: (ddname: string, kind: 'open' | 'save') => void;
     machine: IMachineState;
     running: boolean;
     // `Memory` is a plain class, not marked immerable, so immer treats `machine.memory` as an
@@ -76,6 +99,7 @@ const useMachineStore = create<MachineStore>((_set, get) => {
     /* What is returned here is effectively the initial state, along with functions to modify the state via the UI */
     return ({
         loaded: false,
+        dd: { baseDir: '', mappings: [] },
         running: false,
         memoryTick: 0,
         changedRegisters: new Set(),
@@ -110,6 +134,7 @@ const useMachineStore = create<MachineStore>((_set, get) => {
             wasInRange: true,
             lastHighlightedLine: -1,
             executedLines: [],
+            dcbs: [],
             equates: {},
             loadCount: 0,
         },
@@ -199,6 +224,20 @@ const useMachineStore = create<MachineStore>((_set, get) => {
         setLogoUri: setter((state, uri) => {
             state.machine.LogoUri = uri;
         }),
+
+        setDdState: setter((state, ddState) => {
+            state.dd = ddState;
+        }),
+
+        // The extension keeps the assignments (and answers with the new state), so this only
+        // sends the edit. Replaced rather than patched there, so the full list goes every time.
+        saveDd: (mappings: DdRow[]) => {
+            VsCodeApi.postMessage({ type: 'dd-save', mappings });
+        },
+
+        browseDd: (ddname: string, kind: 'open' | 'save') => {
+            VsCodeApi.postMessage({ type: 'dd-browse', ddname, kind });
+        },
 
         setMem: setter((state, page, idx, value) => {
             const address = page + idx;

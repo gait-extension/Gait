@@ -118,6 +118,15 @@ export const formats: InstructionFormat[] = [
         length: 4
     },
     {
+        formatName: "Macro-IO",
+        // OPEN/CLOSE/GET/PUT (QSAM). Their operands (DCB names, option lists, areas) are parsed by
+        // CsectParser from the raw statement rather than the normal tokenizer, so no operand types
+        // are declared here. A fixed length, like Macro-Obtain, so each statement gets its own
+        // address.
+        operandTypes:[],
+        length: 8
+    },
+    {
         formatName: "My-Jump",
         operandTypes:["inline-const-str"], 
         length: 4
@@ -678,6 +687,31 @@ export const supportedInstructions: InstructionSpec[] = [
         name: "Storage Obtain (GETMAIN)",
         format: findFormat("Macro-Obtain"),
         opcode: 0x0A0A,   // macro - the GETMAIN supervisor call (SVC 10)
+    },
+
+    {
+        mnemonic: "OPEN",
+        name: "Open Data Set",
+        format: findFormat("Macro-IO"),
+        opcode: 0x0A13,   // macro - the OPEN supervisor call (SVC 19)
+    },
+    {
+        mnemonic: "CLOSE",
+        name: "Close Data Set",
+        format: findFormat("Macro-IO"),
+        opcode: 0x0A14,   // macro - the CLOSE supervisor call (SVC 20)
+    },
+    {
+        mnemonic: "GET",
+        name: "Get Record (QSAM)",
+        format: findFormat("Macro-IO"),
+        opcode: 0x05EF,   // macro - expands to a BALR 14,15 through the DCB's GET routine
+    },
+    {
+        mnemonic: "PUT",
+        name: "Put Record (QSAM)",
+        format: findFormat("Macro-IO"),
+        opcode: 0x05EF,   // macro - expands to a BALR 14,15 through the DCB's PUT routine
     },
 
     // Here are the instructions that still need to be implemented.
