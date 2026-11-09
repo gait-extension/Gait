@@ -1,6 +1,6 @@
 {
-  "name": "gait",
-  "displayName": "Gait",
+  "name": "Gait-HLASM-Interpreter",
+  "displayName": "Gait HLASM Interpreter",
   "description": "A High Level Assembler interpreter for VS Code. Write, run and debug z/Architecture assembler without a mainframe.",
   "publisher": "21CS",
   "icon": "./graphics/Gait-icon.png",
