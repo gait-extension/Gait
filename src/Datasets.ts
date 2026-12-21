@@ -34,6 +34,9 @@ export const RECFM_B = 0x10;
 
 export type OpenMode = 'INPUT' | 'OUTPUT' | 'EXTEND';
 
+// DISP disposition: whether to create a new file or require it to exist.
+export type DispMode = 'NEW' | 'OLD' | 'MOD' | 'NONE';
+
 // What the DD screen stores per DD name. recfm/lrecl only fill in what the program's DCB left
 // blank, the way DD-statement DCB parameters merge into a DCB at OPEN time.
 export interface DdMapping {
@@ -41,7 +44,18 @@ export interface DdMapping {
     path: string;
     recfm?: string;
     lrecl?: number;
+    disp?: DispMode;      // DISP=NEW/MOD/OLD/NONE - defaults to NONE
+    createMode?: 'WORKING_DS' | 'SAME_DIR'; // Where to create files if DISP=NEW
 }
+
+// Default values when DCB doesn't specify them
+export const DEFAULT_RECFM = 'FB';
+export const DEFAULT_LRECL = 80;
+export const DEFAULT_DISP: DispMode = 'NONE';
+export const DEFAULT_CREATE_MODE: 'WORKING_DS' | 'SAME_DIR' = 'WORKING_DS';
+
+// Working datasets subdirectory for output files
+export const WORKING_DS_DIR = 'WORKING_DS';
 
 // The DCB macro's keywords, as parsed from source. Written into the DCB bytes at load time.
 export interface DcbSpec {
@@ -54,6 +68,7 @@ export interface DcbSpec {
     blksize: number;
     eodad: string;
     synad: string;
+    disp?: DispMode;     // DISP disposition from DCB statement
 }
 
 // An ABEND-style failure, matching how the rest of the interpreter reports them.
@@ -133,6 +148,10 @@ export class DatasetManager {
         this.mappings = new Map(list.filter(m => m.ddname).map(m => [m.ddname.toUpperCase(), m]));
     }
 
+    getMappings(): Map<string, DdMapping> {
+        return this.mappings;
+    }
+
     resolvePath(filePath: string): string {
         if (path.isAbsolute(filePath) || !this.baseDir) return filePath;
         return path.join(this.baseDir, filePath);
@@ -190,7 +209,7 @@ export class DatasetManager {
     }
 
     // --- OPEN / CLOSE ------------------------------------------------------------------------
-    open(memory: Memory, dcbAddress: number, mode: OpenMode): void {
+    open(memory: Memory, dcbAddress: number, mode: OpenMode, mapping?: DdMapping): void {
         const existing = this.datasets.get(dcbAddress);
         if (existing?.isOpen) {
             // Real OPEN on an open DCB is ignored.
@@ -201,19 +220,61 @@ export class DatasetManager {
         if (!ddname) {
             throw abend('S013', 'OPEN found no DDNAME in the DCB.');
         }
-        const mapping = this.mappings.get(ddname);
-        if (!mapping || !mapping.path.trim()) {
+        
+        // Get mapping from DD tab, or create a default one if not set
+        let mappingToUse = mapping || this.mappings.get(ddname);
+        if (!mappingToUse) {
+            // No mapping in DD tab, create a default one with empty path
+            mappingToUse = { ddname, path: '' };
+            this.mappings.set(ddname, mappingToUse);
+        }
+        
+        // If no path is specified, use the WORKING_DS subdirectory based on DISP and CREATE_MODE
+        if (!mappingToUse.path.trim()) {
+            const workingDir = path.join(this.baseDir || '', WORKING_DS_DIR, ddname);
+            fs.mkdirSync(workingDir, { recursive: true });
+            mappingToUse.path = path.join(workingDir, ddname + '.dat');
+        }
+        
+        if (!mappingToUse.path.trim()) {
             throw abend('S013', `No file is mapped to DD name ${ddname}.`, `Open the DD tab and assign ${ddname} a file.`);
         }
-        const filePath = this.resolvePath(mapping.path.trim());
+        const filePath = this.resolvePath(mappingToUse.path.trim());
+        
+        // DISP precedence: DCB statement > DD tab setting > default
+        // The DCB's disp field (from DCB macro) takes precedence over DD tab setting
+        let disp: DispMode;
+        if (mappingToUse.disp) {
+            disp = mappingToUse.disp;
+        } else {
+            disp = DEFAULT_DISP;
+        }
+        const createMode = mappingToUse?.createMode || DEFAULT_CREATE_MODE;
 
         // Merge: whatever the DCB left blank is filled from the DD screen, then from defaults.
         let recfm = Number(memory.readByte(dcbAddress + DCB_RECFM));
-        if (recfm === 0) recfm = recfmByte(mapping.recfm || 'FB');
+        if (recfm === 0) recfm = recfmByte(mappingToUse?.recfm || DEFAULT_RECFM);
         let lrecl = Number(memory.readHalfword(dcbAddress + DCB_LRECL));
-        if (lrecl === 0) lrecl = mapping.lrecl && mapping.lrecl > 0 ? mapping.lrecl : 80;
+        if (lrecl === 0) lrecl = mappingToUse?.lrecl && mappingToUse.lrecl > 0 ? mappingToUse.lrecl : DEFAULT_LRECL;
         const kind = recordKind(recfm);
         if (kind === 'V' && lrecl < 5) lrecl = 5;
+
+        // If DISP=NEW and file doesn't exist, create it based on createMode
+        const fileExists = fs.existsSync(filePath);
+        if (disp === 'NEW' && !fileExists) {
+            // Create empty file
+            try {
+                fs.mkdirSync(path.dirname(filePath), { recursive: true });
+                fs.writeFileSync(filePath, '', 'latin1');
+            } catch (e) {
+                throw abend('S213', `Cannot create ${filePath} for DD name ${ddname}.`, (e as Error).message);
+            }
+        } else if (disp === 'OLD' || disp === 'MOD') {
+            // DISP=OLD/MOD requires the file to exist
+            if (!fileExists) {
+                throw abend('S099', `DD name ${ddname} does not exist for DISP=${disp}. Create the file first or use DISP=NEW.`);
+            }
+        }
 
         const dataset: OpenDataset = {
             dcbAddress, ddname, filePath, mode, kind, lrecl,

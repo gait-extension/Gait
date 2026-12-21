@@ -9,6 +9,8 @@ import { BORDER, DIM, MONO, TEXT, UI_FONT } from './uiConstants';
 const HEADER_BG = '#252526';
 const WARN = '#E5C07B';
 const RECFM_OPTIONS = ['', 'F', 'FB', 'V', 'VB', 'U'];
+const DISP_OPTIONS = ['', 'NEW', 'OLD', 'MOD', 'NONE'];
+// const CREATE_MODE_OPTIONS = ['WORKING_DS', 'SAME_DIR'];
 
 const cellStyle = { padding: '4px 8px', border: BORDER, verticalAlign: 'middle' } as const;
 
@@ -41,10 +43,14 @@ export function DdView() {
         const current = dd.mappings.find(m => m.ddname === ddname) ?? { ddname, path: '' };
         const next = { ...current, ...patch };
         const others = dd.mappings.filter(m => m.ddname !== ddname);
-        saveDd([...others, next].map(({ ddname, path, recfm, lrecl }) => ({ ddname, path, recfm, lrecl })));
+        saveDd([...others, next].map(({ ddname, path, recfm, lrecl, disp, createMode }) => ({ ddname, path, recfm, lrecl, disp, createMode })));
     };
     const remove = (ddname: string) => {
-        saveDd(dd.mappings.filter(m => m.ddname !== ddname).map(({ ddname, path, recfm, lrecl }) => ({ ddname, path, recfm, lrecl })));
+        if (dd.loaded) {
+            alert('Cannot remove DD mapping while code is loaded. Reset the interpreter first.');
+            return;
+        }
+        saveDd(dd.mappings.filter(m => m.ddname !== ddname).map(({ ddname, path, recfm, lrecl, disp, createMode }) => ({ ddname, path, recfm, lrecl, disp, createMode })));
     };
 
     const addRow = () => {
@@ -58,7 +64,9 @@ export function DdView() {
         <div style={{ fontFamily: UI_FONT, color: TEXT, fontSize: 12 }}>
             <div style={{ color: DIM, fontSize: 11, lineHeight: 1.5, marginBottom: 8 }}>
                 Assign each DD name your program opens to a file. Each line of the file is one record.
-                {dd.baseDir ? <> Relative paths are taken from <span style={{ fontFamily: MONO }}>{dd.baseDir}</span>.</> : ' Open a folder to use relative paths.'}
+                {dd.baseDir 
+                    ? <><span style={{ color: TEXT }}>Relative paths are taken from</span> <span style={{ fontFamily: MONO, color: '#4EC9B0' }}>{dd.baseDir}</span></>
+                    : <><span style={{ color: WARN }}>⚠️ No workspace folder open. Use absolute paths or open a folder first.</span></>}
             </div>
 
             {rows.length === 0
@@ -67,7 +75,7 @@ export function DdView() {
                     <table style={{ width: '100%', borderCollapse: 'collapse' }}>
                         <thead>
                             <tr>
-                                {['DD name', 'File', 'RECFM', 'LRECL', 'Status', ''].map(heading => (
+                                {['DD name', 'File', 'RECFM', 'LRECL', 'DISP', 'Status', ''].map(heading => (
                                     <th key={heading} style={{ ...cellStyle, textAlign: 'left', color: 'white', fontSize: 11, fontWeight: 700, background: HEADER_BG, whiteSpace: 'nowrap' }}>{heading}</th>
                                 ))}
                             </tr>
@@ -80,6 +88,8 @@ export function DdView() {
                                     onPath={(path) => update(row.ddname, { path })}
                                     onRecfm={(recfm) => update(row.ddname, { recfm: recfm || undefined })}
                                     onLrecl={(lrecl) => update(row.ddname, { lrecl })}
+                                    onDisp={(disp) => update(row.ddname, { disp: disp || undefined })}
+                                    onCreateMode={(mode) => update(row.ddname, { createMode: mode || undefined })}
                                     onBrowse={(kind) => browseDd(row.ddname, kind)}
                                     onRemove={() => remove(row.ddname)}
                                 />
@@ -109,6 +119,7 @@ function DdRowView(props: {
     onPath: (path: string) => void,
     onRecfm: (recfm: string) => void,
     onLrecl: (lrecl: number | undefined) => void,
+    onDisp: (disp: string) => void,
     onBrowse: (kind: 'open' | 'save') => void,
     onRemove: () => void,
 }) {
@@ -119,19 +130,50 @@ function DdRowView(props: {
     // keystroke isn't a round trip to the extension. Reset whenever a saved value arrives.
     const [pathDraft, setPathDraft] = useState(mapping?.path ?? '');
     useEffect(() => setPathDraft(mapping?.path ?? ''), [mapping?.path]);
+    // LRECL is updated in real-time like memory/registers - every keystroke sends to backend
     const [lreclDraft, setLreclDraft] = useState(mapping?.lrecl ? String(mapping.lrecl) : '');
     useEffect(() => setLreclDraft(mapping?.lrecl ? String(mapping.lrecl) : ''), [mapping?.lrecl]);
+    const [dispDraft, setDispDraft] = useState(mapping?.disp || 'NONE');
+    useEffect(() => setDispDraft(mapping?.disp || 'NONE'), [mapping?.disp]);
 
-    const commitPath = () => { if (pathDraft !== (mapping?.path ?? '')) props.onPath(pathDraft); };
+    const commitPath = () => {
+        // Security: prevent path traversal attacks
+        const normalized = pathDraft.replace(/\\/g, '/');
+        if (normalized.startsWith('..') || normalized.includes('../') || normalized.includes('..\\')) {
+            alert('Invalid path: directory traversal not allowed');
+            return;
+        }
+        if (pathDraft.startsWith('/') || pathDraft.startsWith('C:') || pathDraft.startsWith('D:')) {
+            alert('Invalid path: absolute paths not allowed. Use relative paths only.');
+            return;
+        }
+        if (pathDraft.trim() === '' && mapping?.path !== '') {
+            props.onPath('');
+        }
+        props.onPath(pathDraft);
+    };
+    // LRECL updates in real-time - validate on blur
     const commitLrecl = () => {
         const value = parseInt(lreclDraft, 10);
         props.onLrecl(Number.isFinite(value) && value > 0 ? value : undefined);
     };
+    const commitDisp = () => {
+        const value = dispDraft.toUpperCase();
+        if (['NEW', 'OLD', 'MOD', 'NONE', ''].includes(value)) {
+            props.onDisp(value || undefined);
+        }
+    };
 
     let status: { text: string, color: string };
     if (!mapping || !mapping.path) status = { text: 'Not assigned', color: WARN };
-    else if (mapping.exists) status = { text: 'File found', color: TEXT };
-    else status = { text: 'Not found (created if the program writes it)', color: DIM };
+    else if (mapping.exists) {
+        // Show metadata: file size, record count if opened
+        const sizeInfo = mapping.fileSize ? ` (${mapping.fileSize} bytes)` : '';
+        const recInfo = mapping.recordCount ? ` (${mapping.recordCount} records)` : '';
+        status = { text: `File found${sizeInfo}${recInfo}`, color: TEXT };
+    } else {
+        status = { text: 'Not found', color: DIM };
+    }
 
     return (
         <tr>
@@ -156,25 +198,46 @@ function DdRowView(props: {
             </td>
             <td style={cellStyle}>
                 <select
-                    value={mapping?.recfm ?? ''}
+                    value={mapping?.recfm ?? 'FB'}
                     onChange={(evt) => props.onRecfm(evt.target.value)}
-                    title="Used when the DCB doesn't set RECFM. Blank means FB."
+                    title="RECFM: F=Fixed, V=Variable, U=Undefined (blocked or unblocked)"
                     style={inputStyle({ fontFamily: MONO })}
                 >
-                    {RECFM_OPTIONS.map(option => <option key={option} value={option}>{option || '(DCB)'}</option>)}
+                    <option value="" disabled>Unset</option>
+                    {RECFM_OPTIONS.filter(o => o).map(option => <option key={option} value={option}>{option}</option>)}
                 </select>
             </td>
             <td style={cellStyle}>
                 <input
                     type="text"
                     value={lreclDraft}
-                    placeholder="(DCB)"
+                    placeholder="80"
                     title="Used when the DCB doesn't set LRECL. Blank means 80."
-                    onChange={(evt) => setLreclDraft(evt.target.value.replace(/\D/g, ''))}
+                    onChange={(evt) => {
+                        const val = evt.target.value.replace(/\D/g, '');
+                        setLreclDraft(val);
+                        // Send update immediately like memory/registers
+                        const parsed = val === '' ? undefined : (parseInt(val, 10) || undefined);
+                        if (parsed !== mapping?.lrecl) {
+                            props.onLrecl(Number.isFinite(parsed) && parsed > 0 ? parsed : undefined);
+                        }
+                    }}
                     onBlur={commitLrecl}
                     onKeyDown={(evt) => { if (evt.key === 'Enter') evt.currentTarget.blur(); }}
-                    style={inputStyle({ width: 56, fontFamily: MONO })}
+                    style={inputStyle({ width: 70, fontFamily: MONO })}
+                    autoFocus
                 />
+            </td>
+            <td style={cellStyle}>
+                <select
+                    value={mapping?.disp ?? 'NONE'}
+                    onChange={(evt) => props.onDisp(evt.target.value)}
+                    title="DISP disposition: NEW=create, OLD=require existing, MOD=modify, NONE=any"
+                    style={inputStyle({ fontFamily: MONO })}
+                >
+                    <option value="" disabled>Unset</option>
+                    {DISP_OPTIONS.filter(o => o).map(option => <option key={option} value={option}>{option}</option>)}
+                </select>
             </td>
             <td style={{ ...cellStyle, color: status.color, fontSize: 11 }} title={mapping?.resolved || ''}>{status.text}</td>
             <td style={cellStyle}>

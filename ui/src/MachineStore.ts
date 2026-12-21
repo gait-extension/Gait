@@ -14,6 +14,8 @@ export interface DdRow {
     path: string;
     recfm?: string;
     lrecl?: number;
+    disp?: 'NEW' | 'OLD' | 'MOD' | 'NONE';
+    createMode?: 'WORKING_DS' | 'SAME_DIR';
     resolved?: string;
     exists?: boolean;
 }

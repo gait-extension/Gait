@@ -5,7 +5,17 @@ import ALU, { ALUOp } from "./ALU";
 import { asciiToEbcdic, ebcdicToAscii } from "./Ebcdic";
 import { packDecimal, unpackDecimal, zonedToPacked, packedToZoned } from "./Packed";
 import { csectParser, computeCsectLayout } from "./CsectParser";
-import { datasets, DCB_EODAD, DCB_RECFM, RECFM_U } from "./Datasets";
+import { datasets, DCB_EODAD, DCB_RECFM, RECFM_U, DCB_LENGTH } from "./Datasets";
+import Memory from "./Memory";
+
+function readDcb(memory: Memory, address: number): Uint8Array {
+    const bytes = new Uint8Array(DCB_LENGTH);
+    for (let i = 0; i < DCB_LENGTH; i++) {
+        const b = memory.readByte(address + i);
+        bytes[i] = Number(b);
+    }
+    return bytes;
+}
 
 function baseDisplacement(machine: IMachineState, op: Operand) {
     let base = (op.baseReg === 'R0') ? 0 : Number(machine.registers[op.baseReg]);
@@ -738,8 +748,19 @@ export function execute(machine: IMachineState): boolean {
         const modes = machine.parsedCode[machine.psw].macro?.modes;
         ops.forEach((operand, i) => {
             const dcbAddress = baseDisplacement(machine, operand);
-            if (instr === "OPEN") datasets.open(machine.memory, dcbAddress, modes?.[i] ?? 'INPUT');
-            else datasets.close(machine.memory, dcbAddress);
+            if (instr === "OPEN") {
+                // Look up the DCB in memory to get its mapping info
+                const dcbBytes = readDcb(machine.memory, dcbAddress);
+                const ddname = Array.from(dcbBytes.slice(40, 48)).map(b => String.fromCharCode(b)).join('').trim().toUpperCase();
+                const mapping = (datasets as any).getMappings().get(ddname);
+                const mappingToUse: any = mapping ? { ...mapping } : undefined;
+                if (mappingToUse && mapping.lrecl) {
+                    mappingToUse.lrecl = Number(mapping.lrecl);
+                }
+                datasets.open(machine.memory, dcbAddress, modes?.[i] ?? 'INPUT', mappingToUse);
+            } else {
+                datasets.close(machine.memory, dcbAddress);
+            }
         });
         machine.registers.R15 = 0n;
 

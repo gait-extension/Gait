@@ -9,7 +9,7 @@ import { DCinterface, DSinterface, Instruction } from "./ParserInterfaces";
 import { off } from 'process';
 import * as fs from 'fs';
 import * as path from 'path';
-import { datasets, DdMapping, writeDcb } from './Datasets';
+import { datasets, DdMapping, DispMode, writeDcb } from './Datasets';
 import { joinContinuations } from './IoMacros';
 import { editorHighlight } from './execute';
 
@@ -236,12 +236,39 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
             baseDir,
             mappings: this.ddMappings.map(m => {
                 const resolved = m.path ? datasets.resolvePath(m.path) : '';
-                return { ...m, resolved, exists: resolved !== '' && fs.existsSync(resolved) };
+                const exists = resolved !== '' && fs.existsSync(resolved);
+                // Try to get file size and record count if file exists
+                let fileSize: number | undefined;
+                let recordCount: number | undefined;
+                if (exists && fs.statSync(resolved).isFile()) {
+                    try {
+                        const stats = fs.statSync(resolved);
+                        fileSize = stats.size;
+                        // Try to count records if this is an output dataset (input files are already loaded)
+                        const dcb = this.machineState.dcbs?.find(d => d.ddname === m.ddname);
+                        if (dcb) {
+                            // Count non-empty lines as records
+                            const content = fs.readFileSync(resolved, 'latin1');
+                            recordCount = content.split(/\r?\n/).filter(line => line.trim().length > 0).length;
+                        }
+                    } catch (e) {
+                        // Ignore errors reading file metadata
+                    }
+                }
+                return { ...m, resolved, exists, fileSize, recordCount };
             }),
         });
     }
 
     private async saveDdMappings(mappings: DdMapping[]) {
+        // Warn about DD names longer than 8 characters
+        for (const m of mappings) {
+            const trimmed = m.ddname.trim();
+            if (trimmed.length > 8) {
+                console.warn(`DD name "${trimmed}" is longer than 8 characters - will be truncated to "${trimmed.toUpperCase().slice(0, 8)}"`);
+            }
+        }
+        
         this.ddMappings = mappings
             .filter(m => m.ddname && m.ddname.trim() !== '')
             .map(m => ({
@@ -249,6 +276,8 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
                 path: (m.path ?? '').trim(),
                 ...(m.recfm ? { recfm: m.recfm.toUpperCase() } : {}),
                 ...(m.lrecl && m.lrecl > 0 ? { lrecl: Math.floor(m.lrecl) } : {}),
+                ...(m.disp ? { disp: m.disp.toUpperCase() as DispMode } : {}),
+                ...(m.createMode ? { createMode: m.createMode.toUpperCase() as 'WORKING_DS' | 'SAME_DIR' } : {}),
             }));
         this.syncDatasets();
         await this._state?.update(DD_STATE_KEY, this.ddMappings);
@@ -503,6 +532,8 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
 
         // Build each DCB into its CSECT's storage, and list them for the DD tab.
         this.machineState.dcbs = [];
+        // Track DD names to warn about duplicates
+        const ddNames = new Set<string>();
         layouts.forEach((layout, i) => {
             const labelAddress = (label: string, dcbLabel: string, keyword: string): number => {
                 if (!label) return 0;
@@ -514,6 +545,12 @@ export default class AsmViewProvider implements vscode.WebviewViewProvider {
                 return loadAddresses[i] + offset;
             };
             for (const dcb of layout.dcbs) {
+                // Warn about duplicate DD names
+                if (ddNames.has(dcb.spec.ddname)) {
+                    console.warn(`Duplicate DD name: ${dcb.spec.ddname} - last definition will be used`);
+                }
+                ddNames.add(dcb.spec.ddname);
+                
                 writeDcb(this.machineState.memory, loadAddresses[i] + dcb.offset, dcb.spec,
                     labelAddress(dcb.spec.eodad, dcb.spec.label, 'EODAD'), labelAddress(dcb.spec.synad, dcb.spec.label, 'SYNAD'));
                 this.machineState.dcbs.push({

@@ -1,4 +1,4 @@
-import { DcbSpec, OpenMode } from './Datasets';
+import { DcbSpec, OpenMode, DispMode } from './Datasets';
 
 // Source-level parsing for the sequential I/O macros: DCB, OPEN, CLOSE, GET and PUT. These don't
 // fit the tokenizer the machine instructions use (keyword operands, nested parenthesized lists),
@@ -185,7 +185,7 @@ export function parseDcb(label: string, operands: string): DcbSpec | string {
             case 'BLKSIZE': spec.blksize = parseInt(value, 10) || 0; break;
             case 'EODAD': spec.eodad = value; break;
             case 'SYNAD': spec.synad = value; break;
-            // BUFNO, EXLST, OPTCD, ... don't change what this interpreter does.
+            case 'DISP': spec.disp = value.toUpperCase() as DispMode; break;
             default: break;
         }
     }
@@ -193,4 +193,22 @@ export function parseDcb(label: string, operands: string): DcbSpec | string {
     if (spec.dsorg !== 'PS') return `DSORG=${spec.dsorg} is not supported yet. Only sequential (PS) datasets are.`;
     if (spec.ddname.length > 8) return `DDNAME ${spec.ddname} is longer than 8 characters.`;
     return spec;
+}
+
+// Parse DISP disposition from DCB statement: `DDNAME=IN,DISP=NEW`
+export function parseDisp(operands: string): DispMode | undefined {
+    for (const item of splitTopLevel(operandField(operands))) {
+        const text = item.trim();
+        if (text === '') continue;
+        const eq = text.indexOf('=');
+        if (eq < 0) continue;
+        const key = text.slice(0, eq).trim().toUpperCase();
+        if (key === 'DISP') {
+            const value = text.slice(eq + 1).trim().toUpperCase();
+            if (['NEW', 'OLD', 'MOD', 'NONE'].includes(value)) {
+                return value as DispMode;
+            }
+        }
+    }
+    return undefined;
 }
