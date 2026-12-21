@@ -15,9 +15,9 @@ Check [Keep a Changelog](http://keepachangelog.com/) for recommendations on how 
 
 ### 1.1.0
 
->4/16 Initial Test Pre-Release Build!
+>4/16 Initial Test Build!
 
-### 1.1.1 - 7/14/26 -Pre-Release Build 2! With a lot of small bug fixes and smaller file size.
+### 1.1.1 - 7/14/26 - Build 2! With a lot of small bug fixes and smaller file size.
 
 
 >#### New Features: 
@@ -35,7 +35,7 @@ Check [Keep a Changelog](http://keepachangelog.com/) for recommendations on how 
 >- Memory change highlighting
 
 
-### 1.1.2 - 7/29/26 - Pre-Release Build 3! Many new features
+### 1.1.2 - 7/29/26 - Build 3! Many new features
 
 >#### New Features: 
 >- EBCDIC Translation: Machine now internally uses EBCDIC instead of ASCII, translating it before prints to handle X86 text
@@ -53,7 +53,7 @@ Check [Keep a Changelog](http://keepachangelog.com/) for recommendations on how 
 >- Many small bugfixes
 
 
-### 1.1.3 - 8/12/26 - Pre-Release Build 4: Memory Build out, Machine Code, and More!
+### 1.1.3 - 8/12/26 - Build 4: Memory Build out, Machine Code, and More!
 
 >#### General: 
 >- Improved error messaging
@@ -109,7 +109,7 @@ Check [Keep a Changelog](http://keepachangelog.com/) for recommendations on how 
 ---
 
 
-### 1.1.4 - 9/21/26 - Renamed to Gait
+### 1.2.0 - 11/5/26 - Renamed to Gait and released as open source
 
 >#### General:
 >- Forge is now **Gait**. The extension ID is now `21CS.gait`, so uninstall the old Forge extension before installing this one
@@ -117,4 +117,9 @@ Check [Keep a Changelog](http://keepachangelog.com/) for recommendations on how 
 >- Released under the Apache License 2.0
 >- The description box on the bug report screen now starts at 4 lines tall instead of filling the panel
 >- Supported instructions reference trimmed and checked against the current instruction set
+>- The view in the panel is now titled "Gait"
+>
+>#### Bug fixes:
+>- Fixed the panel sometimes going blank after sitting unused. It now stays loaded while hidden, and shows a message if its page can't be loaded
+>- The welcome screen no longer describes the software as proprietary
 

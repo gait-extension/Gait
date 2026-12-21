@@ -175,6 +175,9 @@ interface IMachineState {
     wto: string;
     didJump?: boolean;
     LogoUri: string;
+    // Webview address of the 21CS logo shown on the welcome screen. Served from the extension's own
+    // graphics folder, so it works offline.
+    CompanyLogoUri: string;
     hiStart: number;
     // Exclusive end of the active CSECT's highlighted range. A branch outside [hiStart, hiEnd) is
     // still honored (a call to a subroutine elsewhere), but plain fallthrough past it ends the run.

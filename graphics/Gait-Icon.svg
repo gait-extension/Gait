@@ -1,30 +1,4 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<svg id="Layer_1" data-name="Layer 1" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 165.1 162.98">
-  <defs>
-    <style>
-      .cls-1 {
-        fill: #1e254c;
-      }
-
-      .leg {
-        fill: none;
-        stroke-width: 19.26;
-        stroke-linecap: round;
-        stroke-linejoin: round;
-      }
-    </style>
-    <linearGradient id="back" x1="126" y1="123" x2="168" y2="35" gradientUnits="userSpaceOnUse">
-      <stop offset="0" stop-color="#5b4dff"/>
-      <stop offset="1" stop-color="#8f4dff"/>
-    </linearGradient>
-    <linearGradient id="front" x1="168" y1="35" x2="208" y2="123" gradientUnits="userSpaceOnUse">
-      <stop offset="0" stop-color="#a84dff"/>
-      <stop offset="1" stop-color="#d04dff"/>
-    </linearGradient>
-  </defs>
-  <circle class="cls-1" cx="82.55" cy="81.49" r="81.49"/>
-  <g transform="translate(82.55 81.49) scale(0.88) translate(-174 -79.35)">
-    <polyline class="leg" stroke="url(#back)" points="168,36.2 126,122.5 140,122.5"/>
-    <polyline class="leg" stroke="url(#front)" points="168,36.2 208,122.5 222,122.5"/>
-  </g>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="186.03 63.32 214 214">
+  <path fill="#2a7de1" d="M197.73,235.43c-2.68,5.43-2.78,11.77.74,16.83,2.73,3.93,7.07,7.11,11.95,7.11l26.47.02c5.69,0,10.77-4,13.14-8.63,2.87-5.61,2.22-12.03-1.28-16.87-2.58-3.57-6.26-5.73-10.64-6.4l44.34-91.42,52.46,112.22c1.79,3.85,4.04,7.24,7.9,9.24,1.93,1,4.02,1.82,6.16,1.82,8.76.12,17.82.17,26.57-.05,6.31-.01,11.93-4.99,13.88-10.72,2.22-6.56.08-13.6-5.2-17.77-3.05-2.41-6.53-3.41-10.35-3.4l-12.55.03-64.04-137.45c-2.68-5.76-8.8-9.01-14.99-8.79-5.8.2-10.78,3.23-13.59,8.22l-70.98,146.02Z"/>
 </svg>

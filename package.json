@@ -1,10 +1,10 @@
 {
-  "name": "gait",
-  "displayName": "Gait Pre-Release",
-  "description": "Early Test Release of Gait Assembly Interpreter for VSCode",
+  "name": "Gait-HLASM-Interpreter",
+  "displayName": "Gait HLASM Interpreter",
+  "description": "A High Level Assembler interpreter for VS Code. Write, run and debug z/Architecture assembler without a mainframe.",
   "publisher": "21CS",
   "icon": "./graphics/Gait-icon.png",
-  "version": "1.1.4",
+  "version": "1.2.0",
   "license": "Apache-2.0",
   "repository": {
     "type": "git",
@@ -25,7 +25,7 @@
           "icon": "./graphics/Gait-Icon.svg",
           "type": "webview",
           "id": "hlasmview",
-          "name": "Calico Colors"
+          "name": "Gait"
         }
       ]
     },
@@ -76,8 +76,5 @@
     "@vscode/vsce": "^4.0.0",
     "eslint": "^9.16.0",
     "typescript": "^5.7.2"
-  },
-  "dependencies": {
-    "regex": "^6.0.1"
   }
 }
